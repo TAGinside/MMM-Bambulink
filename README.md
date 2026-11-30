@@ -201,7 +201,8 @@ Then restart MagicMirror². Tada !
 ## Troubleshooting
 
 - **"Bambu Lab : connexion en cours…" forever / "Bambu Lab : imprimante hors ligne"**: check the IP address, Access Code and serial number, make sure the printer is on the same network as the Raspberry Pi, and that "LAN Only" mode is disabled.
-- Logs are printed by the module helper with the prefix `MMM-Bambulink [serial]:` in the MagicMirror² terminal, or with `pm2 logs` if you run MagicMirror² with pm2.
+- Logs are printed by the module helper with the prefix `[MMM-Bambulink] [imprimante …XXXX]` (last 4 characters of the serial number) in the MagicMirror² terminal, or with `pm2 logs` if you run MagicMirror² with pm2.
+- To keep the logs small, the helper only logs connection state changes. When the printer is off, the same MQTT error is logged once, not at every reconnection attempt.
 
 ## Use Cases
 

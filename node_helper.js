@@ -22,12 +22,18 @@ module.exports = NodeHelper.create({
     // chaque instance (une par imprimante) a donc sa propre "session",
     // indexée par l'identifiant de l'instance.
     this.sessions = {};
-    this.log("MMM-Bambulink helper started");
+    this.log("helper started");
   },
 
+  // Le logger du cœur ajoute déjà "[MMM-Bambulink]" : pas de nom de module ici.
+  // Seuls les 4 derniers caractères du numéro de série sont écrits (secret).
   log: function (msg, session) {
-    const prefix = session ? `MMM-Bambulink [${session.config.serial}]:` : "MMM-Bambulink:";
-    console.log(prefix, msg);
+    if (session) {
+      const serial = String(session.config.serial || "");
+      console.log(`[imprimante …${serial.slice(-4)}]`, msg);
+    } else {
+      console.log(msg);
+    }
   },
 
   stop: function () {
@@ -95,6 +101,9 @@ module.exports = NodeHelper.create({
       watchdog: null,
       pushallTimer: null,
       suspended: false,
+      // Dernière erreur MQTT écrite dans les logs : une imprimante éteinte
+      // renvoie la même erreur à chaque tentative, on ne l'écrit qu'une fois.
+      lastErrorLogged: null,
       // Copie cumulée du bloc "print" : les P1 / A1 n'envoient que les champs
       // modifiés, l'état complet n'arrive qu'en réponse à un "pushall".
       printCache: {}
@@ -279,6 +288,7 @@ module.exports = NodeHelper.create({
       if (!isCurrent()) return;
       self.log("Connecté au broker MQTT Bambu", session);
       session.lastMessageAt = Date.now();
+      session.lastErrorLogged = null;
 
       const topic = `device/${config.serial}/report`;
       client.subscribe(topic, function (err) {
@@ -295,24 +305,27 @@ module.exports = NodeHelper.create({
 
     client.on("error", function (err) {
       if (!isCurrent()) return;
-      self.log("Erreur MQTT: " + err, session);
-      self.setConnectionState(session, "offline", err && err.message ? err.message : String(err));
+      const text = String(err);
+      if (text !== session.lastErrorLogged) {
+        session.lastErrorLogged = text;
+        self.log("Erreur MQTT: " + text, session);
+      }
+      self.setConnectionState(session, "offline", err && err.message ? err.message : text);
     });
 
     client.on("close", function () {
       if (!isCurrent()) return;
-      self.log("Connexion MQTT fermée", session);
+      // Imprimante éteinte : chaque tentative échouée se termine par "close".
+      // On n'écrit la fermeture que si la connexion était établie.
+      if (session.connectionState === "online") {
+        self.log("Connexion MQTT fermée", session);
+      }
       self.setConnectionState(session, "offline", "connexion fermée");
     });
 
     client.on("offline", function () {
       if (!isCurrent()) return;
       self.setConnectionState(session, "offline", "imprimante injoignable");
-    });
-
-    client.on("reconnect", function () {
-      if (!isCurrent()) return;
-      self.log("Tentative de reconnexion MQTT…", session);
     });
 
     client.on("message", function (topic, message) {

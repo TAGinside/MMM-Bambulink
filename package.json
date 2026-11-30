@@ -1,6 +1,6 @@
 {
   "name": "MMM-Bambulink",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "MagicMirror² module to display Bambu Lab printer status via local MQTT.",
   "keywords": [
     "MagicMirror",
