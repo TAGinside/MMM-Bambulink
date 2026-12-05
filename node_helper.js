@@ -296,7 +296,8 @@ module.exports = NodeHelper.create({
         if (err) {
           self.log("Erreur abonnement topic: " + err, session);
         } else {
-          self.log("Abonné au topic: " + topic, session);
+          // Le topic contient le numéro de série complet : ne pas l'écrire.
+          self.log("Abonné au topic des rapports", session);
           // Demande un état complet pour ne pas attendre le prochain rapport.
           self.requestFullStatus(session);
         }
