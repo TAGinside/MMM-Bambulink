@@ -1,4 +1,4 @@
-# Bambulink Module for MagicMirror [![GitHub license](https://img.shields.io/badge/license-MIT-blue.svg?style=flat)](https://raw.githubusercontent.com/TAGinside/MMM-Bambulink/main/LICENSE)
+# Bambulink Module for MagicMirror [![License](https://img.shields.io/badge/license-MIT%20%2B%20Commons%20Clause-blue.svg?style=flat)](https://raw.githubusercontent.com/TAGinside/MMM-Bambulink/main/LICENSE)
 Module: MMM-Bambulink
 
 This [MagicMirror²](https://github.com/MagicMirrorOrg/MagicMirror) module displays the live status of your Bambu Lab 3D printer (print progress, temperatures, AMS filaments) directly on your mirror.
@@ -280,6 +280,12 @@ It allows you to quickly monitor an active print, confirm that the printer is re
 
 ## About
 
-The module is open source (MIT license) and free to use and modify.
+The module is source-available under the [MIT license with the Commons Clause](LICENSE):
+
+- free to use, modify, fork and share with the community;
+- selling the module, or a product or service whose value comes mainly from it, is not allowed;
+- copies and forks must keep the copyright notice (TAGinside) and the license text.
+
+Versions up to v0.4.1 were released under the plain MIT license.
 
 Feedback is always welcome, especially for printer compatibility, AMS behavior, and display improvements.

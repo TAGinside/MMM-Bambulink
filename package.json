@@ -1,6 +1,6 @@
 {
   "name": "MMM-Bambulink",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "MagicMirror² module to display Bambu Lab printer status via local MQTT.",
   "keywords": [
     "MagicMirror",
@@ -18,7 +18,7 @@
     "url": "git+https://github.com/TAGinside/MMM-Bambulink.git"
   },
   "author": "TAGinside (https://github.com/TAGinside)",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "main": "MMM-Bambulink.js",
   "dependencies": {
     "mqtt": "^5.0.0"
