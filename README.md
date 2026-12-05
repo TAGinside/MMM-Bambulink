@@ -36,13 +36,15 @@ You can find them on the printer screen (network / LAN settings and device infor
   - slots named like in Bambu Studio (A1–A4, B1–B4…, HT1).
 - Automatic highlight of the **active AMS slot** during printing, on any AMS, including when the printer switches filament.
 - **Several printers**: add one MMM-Bambulink entry per printer in `config.js`.
+- **Neutral design that follows your mirror's theme**: the module uses the MagicMirror² font and text colors (`--font-primary`, `--color-text`, `--color-text-dimmed`, `--color-text-bright`). Every style can be changed in `config/custom.css` with `--bambu-*` CSS variables (see [Styling with custom.css](#styling-with-customcss)).
+- Compact layout: with one AMS the module is about 290 px high at the default sizes.
 - Simple installation inside the standard MagicMirror² module structure.
 
 ## Development Status
 
 The module is functional and ready to use in a standard MagicMirror² environment.
 
-The project is still evolving, especially in terms of UI improvements, advanced display options, and visual customization.
+Version 0.4.0 replaces the rounded cards of 0.3.x with a neutral, flat design (transparent panels separated by thin lines, no shadows, no gradients, no bold or upper-case text). If you liked the old look, you can rebuild most of it with the CSS variables below, or stay on `v0.3.2`.
 
 You can support my work here -> <a href="https://buymeacoffee.com/taginside"><img src="thumbnails/bmc_qr.png" alt="Buy me a coffee" width="100"></a>
 
@@ -98,15 +100,11 @@ Add the module to the `modules` array in your `config/config.js` file:
       temperatureDisplayMode: "tiles",  // "tiles" or "graph"
 
       display: {
-        scale: 1,
-        width: 320,
-        graphMinutes: 30
+        graphMinutes: 30                // Time span of the graph
       },
 
       temperatureColors: {
-        nozzle: "#ff4d4f",              // Red
-        bed: "#ff9f1a",                 // Orange
-        chamber: "#4da3ff"              // Blue
+        nozzle: "#ff4d4f"               // Red (bed and chamber keep their default color)
       }
     }
   },
@@ -138,7 +136,7 @@ Add one entry per printer, each with its own `ip`, `accessCode` and `serial`:
   },
 ```
 
-Result with this configuration: on the left an H2S with three AMS (AMS 1, AMS 2 and an AMS HT, active slot B2 highlighted), on the right a P1S with one AMS and the temperature graph (demo data):
+Result with this configuration: on the left an H2S with three AMS (AMS 1, AMS 2 and an AMS HT, active slot B2 highlighted), on the right a P1S with one AMS and the temperature graph (demo data, mirror with a custom font in `custom.css`):
 
 ![Two printers, several AMS including an AMS HT](thumbnails/demo-multi-printers.png)
 
@@ -149,7 +147,7 @@ Result with this configuration: on the left an H2S with three AMS (AMS 1, AMS 2 
 | `ip` | **Required.** Printer IP address on your local network. | string | `""` |
 | `accessCode` | **Required.** Printer LAN Access Code. | string | `""` |
 | `serial` | **Required.** Printer serial number. | string | `""` |
-| `printerModel` | Title displayed at the top of the module. | string | `"Bambu Lab"` |
+| `printerModel` | Title displayed at the top of the module. `""` hides it (you can then use the standard MagicMirror² `header` option instead). | string | `"Bambu Lab"` |
 | `mqttPort` | Printer MQTT port. | number | `8883` |
 | `useTLS` | Use MQTT over TLS (required by Bambu printers). | boolean | `true` |
 | `updateInterval` | How often (ms) the display checks the connection status. Printer data itself is pushed in real time. `0` disables the check. | number | `5000` |
@@ -158,25 +156,88 @@ Result with this configuration: on the left an H2S with three AMS (AMS 1, AMS 2 
 | `temperatureDisplayMode` | `"tiles"` (nozzle / bed / chamber tiles) or `"graph"` (temperature graph). | string | `"tiles"` |
 | `display.scale` | Global zoom of the module. | number | `1` |
 | `display.width` | Module width in pixels. | number | `320` |
-| `display.graphHeight` | Graph height in pixels. | number | `120` |
+| `display.graphHeight` | Graph height in pixels. | number | `100` |
 | `display.graphMinutes` | Time span of the graph in minutes. | number | `30` |
 | `display.graphLineWidth` | Graph line width in pixels. | number | `2` |
-| `display.graphShowFill` | Fill the area under the graph lines. | boolean | `true` |
+| `display.graphShowFill` | Fill the area under the graph lines (flat, light color). | boolean | `true` |
 | `display.graphShowLegend` | Show the graph legend. | boolean | `true` |
 | `display.graphShowGrid` | Show the graph grid. | boolean | `true` |
 | `display.graphShowDots` | Show a dot on every measured point of the graph lines. | boolean | `false` |
-| `display.borderRadius` | Panel corner radius in pixels. | number | `14` |
-| `display.contentGap` | Space between elements inside the module (px). | number | `8` |
-| `display.sectionGap` | Space between panels (px). | number | `8` |
-| `display.fontSizes.base` | Base font size (px). | number | `12` |
-| `display.fontSizes.temperatureValue` | Temperature value font size (px). | number | `18` |
-| `display.fontSizes.temperatureTarget` | Target temperature font size (px). | number | `11` |
-| `display.fontSizes.graphLabel` | Graph axis labels font size (px). | number | `10` |
-| `temperatureColors.nozzle` | Nozzle color (tiles and graph). | string | `"#ff4d4f"` |
-| `temperatureColors.bed` | Bed color (tiles and graph). | string | `"#ff9f1a"` |
-| `temperatureColors.chamber` | Chamber color (tiles and graph). | string | `"#4da3ff"` |
+| `display.borderRadius` | Corner radius in pixels (progress bar, color squares, active slot, panels). `0` = square corners. | number | `0` |
+| `display.contentGap` | Space between elements inside a panel (px). `0` is allowed. | number | `8` |
+| `display.sectionGap` | Space above and below the line between two panels (px). `0` is allowed. | number | `10` |
+| `display.fontSizes.base` | Value font size (px). | number | `16` |
+| `display.fontSizes.label` | Label font size (px): "Job", "Couche", slot names, AMS humidity… | number | `13` |
+| `display.fontSizes.progress` | Progress percentage font size (px). | number | `32` |
+| `display.fontSizes.temperatureValue` | Temperature value font size (px). | number | `16` |
+| `display.fontSizes.temperatureTarget` | Target temperature font size (px). | number | `13` |
+| `display.fontSizes.graphLabel` | Graph axis labels font size (px). | number | `12` |
+| `temperatureColors.nozzle` | Nozzle color (color square and graph line). | string | `"#ff4d4f"` |
+| `temperatureColors.bed` | Bed color (color square and graph line). | string | `"#ff9f1a"` |
+| `temperatureColors.chamber` | Chamber color (color square and graph line). | string | `"#4da3ff"` |
 
 You only need to set the `display` and `temperatureColors` sub-options you want to change: missing ones use the default values above.
+
+Only the `display` and `temperatureColors` options that you write in `config.js` are applied as inline styles. The other ones stay in the module CSS, so `custom.css` can change them (see below). A value that is missing, not a number or too small (for example `width: 0`) is ignored and the default value is used.
+
+## Styling with custom.css
+
+The module has no colors or font of its own: it uses the MagicMirror² theme. Without any `custom.css`, it looks like the default MagicMirror² modules (Roboto Condensed, gray and white text), as in the screenshot at the top of this page. The two-printer screenshot above shows the same module with another font set in `custom.css`.
+
+Each style uses a `--bambu-*` CSS variable. The module CSS does not declare these variables, it only gives a default value in `var()`. Set them in `~/MagicMirror/config/custom.css`, on the `.MMM-Bambulink` selector.
+
+Priority order: option in `config.js` > `custom.css` > module CSS.
+
+| Variable | Use | Default |
+|---|---|---|
+| `--bambu-font` | Font family | `var(--font-primary)` |
+| `--bambu-text` | Normal text (values) | `var(--color-text)` |
+| `--bambu-text-dimmed` | Labels, target temperatures, graph labels | `var(--color-text-dimmed)` |
+| `--bambu-text-bright` | Title, progress, temperatures, AMS title | `var(--color-text-bright)` |
+| `--bambu-line-color` | Line between panels, border of the filament color squares | `rgba(255, 255, 255, 0.15)` |
+| `--bambu-panel-bg` | Panel background | `transparent` |
+| `--bambu-panel-padding` | Panel inner space | `0` |
+| `--bambu-radius` | Corner radius (= `display.borderRadius`) | `0` |
+| `--bambu-gap` | Space inside a panel (= `display.contentGap`) | `8px` |
+| `--bambu-section-gap` | Space around the line between panels (= `display.sectionGap`) | `10px` |
+| `--bambu-width` | Module width (= `display.width`) | `320px` |
+| `--bambu-scale` | Module zoom (= `display.scale`) | `1` |
+| `--bambu-font-size` | Values (= `display.fontSizes.base`) | `16px` |
+| `--bambu-label-size` | Labels (= `display.fontSizes.label`) | `13px` |
+| `--bambu-progress-size` | Progress percentage (= `display.fontSizes.progress`) | `32px` |
+| `--bambu-temp-size` | Temperature values (= `display.fontSizes.temperatureValue`) | `16px` |
+| `--bambu-temp-target-size` | Target temperatures (= `display.fontSizes.temperatureTarget`) | `13px` |
+| `--bambu-graph-label-size` | Graph axis labels (= `display.fontSizes.graphLabel`) | `12px` |
+| `--bambu-graph-height` | Graph height (= `display.graphHeight`) | `100px` |
+| `--bambu-graph-grid-color` | Graph grid | `rgba(255, 255, 255, 0.08)` |
+| `--bambu-progress-color` | Progress bar | `var(--color-text-bright)` |
+| `--bambu-progress-track` | Progress bar background | `rgba(255, 255, 255, 0.15)` |
+| `--bambu-progress-height` | Progress bar height | `4px` |
+| `--bambu-active-color` | Frame of the active AMS slot | `var(--color-text-bright)` |
+| `--bambu-swatch-size` | Size of the color squares | `10px` |
+| `--bambu-nozzle-color` | Nozzle color (= `temperatureColors.nozzle`) | `#ff4d4f` |
+| `--bambu-bed-color` | Bed color (= `temperatureColors.bed`) | `#ff9f1a` |
+| `--bambu-chamber-color` | Chamber color (= `temperatureColors.chamber`) | `#4da3ff` |
+
+The real color of each filament spool is data from the printer: it cannot be changed.
+
+Example `custom.css`:
+
+```css
+/* MMM-Bambulink: green progress bar, gray temperature squares,
+   and panels with a dark background and rounded corners */
+.MMM-Bambulink {
+  --bambu-progress-color: #2ee59d;
+  --bambu-nozzle-color: #8c8c8c;
+  --bambu-bed-color: #8c8c8c;
+  --bambu-chamber-color: #8c8c8c;
+  --bambu-panel-bg: rgba(255, 255, 255, 0.04);
+  --bambu-panel-padding: 10px;
+  --bambu-radius: 8px;
+}
+```
+
+The module CSS classes keep the `bambu-` prefix (for example `.bambu-summary-title`, `.bambu-temp-card`, `.bambu-ams-slot.is-active`) if you need a rule that the variables do not cover.
 
 ## How to Use
 
@@ -201,6 +262,8 @@ Then restart MagicMirror². Tada !
 ## Troubleshooting
 
 - **"Bambu Lab : connexion en cours…" forever / "Bambu Lab : imprimante hors ligne"**: check the IP address, Access Code and serial number, make sure the printer is on the same network as the Raspberry Pi, and that "LAN Only" mode is disabled.
+- **A `custom.css` rule has no effect**: an option written in `config.js` (`display`, `temperatureColors`) always wins over `custom.css`. Remove the option from `config.js`, or change the value there.
+- **The module overlaps another module**: reduce `display.fontSizes`, `display.sectionGap` or `display.graphHeight`, or use `temperatureDisplayMode: "tiles"` (the graph mode is about 85 px higher).
 - Logs are printed by the module helper with the prefix `[MMM-Bambulink] [imprimante …XXXX]` (last 4 characters of the serial number) in the MagicMirror² terminal, or with `pm2 logs` if you run MagicMirror² with pm2.
 - To keep the logs small, the helper only logs connection state changes. When the printer is off, the same MQTT error is logged once, not at every reconnection attempt.
 

@@ -5,18 +5,66 @@
 // Nombre maximal de points conservés pour le graphe des températures.
 const MAX_GRAPH_POINTS = 720;
 
-// Helper : convertit des minutes en "Xj Yh Zm"
-function formatMinutesToDHM(minutes) {
-  if (minutes === undefined || minutes === null || isNaN(minutes)) {
+// Options d'affichage traduites en variables CSS.
+// [option de display, variable CSS, minimum accepté, unité]
+const DISPLAY_CSS_OPTIONS = [
+  ["scale", "--bambu-scale", 0.1, ""],
+  ["width", "--bambu-width", 50, "px"],
+  ["borderRadius", "--bambu-radius", 0, "px"],
+  ["contentGap", "--bambu-gap", 0, "px"],
+  ["sectionGap", "--bambu-section-gap", 0, "px"],
+  ["graphHeight", "--bambu-graph-height", 20, "px"]
+];
+
+// [option de display.fontSizes, variable CSS] ; minimum 6 px.
+const FONT_CSS_OPTIONS = [
+  ["base", "--bambu-font-size"],
+  ["label", "--bambu-label-size"],
+  ["progress", "--bambu-progress-size"],
+  ["temperatureValue", "--bambu-temp-size"],
+  ["temperatureTarget", "--bambu-temp-target-size"],
+  ["graphLabel", "--bambu-graph-label-size"]
+];
+
+// [option de temperatureColors, variable CSS]
+const COLOR_CSS_OPTIONS = [
+  ["nozzle", "--bambu-nozzle-color"],
+  ["bed", "--bambu-bed-color"],
+  ["chamber", "--bambu-chamber-color"]
+];
+
+// Libellés de l'état de l'imprimante (gcode_state), sans capitales.
+const STATE_LABELS = {
+  IDLE: "Inactive",
+  INIT: "Démarrage",
+  PREPARE: "Préparation",
+  SLICING: "Découpage",
+  RUNNING: "En cours",
+  PAUSE: "En pause",
+  FINISH: "Terminée",
+  FAILED: "Échec",
+  OFFLINE: "Hors ligne",
+  UNKNOWN: "Inconnu"
+};
+
+// Helper : convertit des minutes en "2 h 14 min" ou "1 j 3 h"
+function formatRemainingMinutes(minutes) {
+  const total = parseInt(minutes, 10);
+  if (isNaN(total) || total < 0) {
     return "N/A";
   }
 
-  const total = parseInt(minutes, 10);
   const days = Math.floor(total / (24 * 60));
   const hours = Math.floor((total % (24 * 60)) / 60);
   const mins = total % 60;
 
-  return `${days}j ${hours}h ${mins}m`;
+  if (days > 0) {
+    return `${days} j ${hours} h`;
+  }
+  if (hours > 0) {
+    return `${hours} h ${mins} min`;
+  }
+  return `${mins} min`;
 }
 
 // Helper : label pour le niveau de vitesse (spd_lvl)
@@ -26,8 +74,22 @@ function speedLevelLabel(level) {
     case 2: return "Standard";
     case 3: return "Sport";
     case 4: return "Insensé";
-    default: return "Inconnu";
+    default: return null;
   }
+}
+
+// Helper : état lisible, sans capitales. Un état inconnu garde seulement
+// sa première lettre en majuscule.
+function stateLabel(state) {
+  if (state === undefined || state === null || state === "") {
+    return "Inconnu";
+  }
+  const key = String(state).toUpperCase();
+  if (STATE_LABELS[key]) {
+    return STATE_LABELS[key];
+  }
+  const lower = String(state).toLowerCase();
+  return lower.charAt(0).toUpperCase() + lower.slice(1);
 }
 
 Module.register("MMM-Bambulink", {
@@ -53,25 +115,29 @@ Module.register("MMM-Bambulink", {
     // "graph" = affiche uniquement le graphique
     temperatureDisplayMode: "tiles",
 
-    // Configuration UX/UI uniquement
+    // Configuration UX/UI uniquement. Une option écrite dans config.js
+    // l'emporte sur custom.css ; sinon custom.css peut la changer avec la
+    // variable --bambu-… correspondante (voir README).
     display: {
       scale: 1,
       width: 320,
-      graphHeight: 120,
+      graphHeight: 100,
       graphMinutes: 30,
       graphLineWidth: 2,
       graphShowFill: true,
       graphShowLegend: true,
       graphShowGrid: true,
       graphShowDots: false,
-      borderRadius: 14,
+      borderRadius: 0,
       contentGap: 8,
-      sectionGap: 8,
+      sectionGap: 10,
       fontSizes: {
-        base: 12,
-        temperatureValue: 18,
-        temperatureTarget: 11,
-        graphLabel: 10
+        base: 16,
+        label: 13,
+        progress: 32,
+        temperatureValue: 16,
+        temperatureTarget: 13,
+        graphLabel: 12
       }
     },
 
@@ -90,6 +156,10 @@ Module.register("MMM-Bambulink", {
     // options d'affichage. On complète donc les sous-options nous-mêmes.
     this.config.display = this.mergeOptions(this.defaults.display, this.config.display);
     this.config.temperatureColors = this.mergeOptions(this.defaults.temperatureColors, this.config.temperatureColors);
+
+    // Styles en ligne : seulement les options écrites dans config.js.
+    // Les autres restent libres pour custom.css.
+    this.inlineStyles = this.buildInlineStyles();
 
     this.printerStatus = null;
     this.loaded = false;
@@ -136,6 +206,56 @@ Module.register("MMM-Bambulink", {
     return result;
   },
 
+  // Lit une option numérique. "valeur || défaut" refusait 0 (ex. borderRadius: 0) :
+  // ici 0 est accepté dès que le minimum le permet. Une valeur absente,
+  // illisible ou trop petite donne la valeur par défaut.
+  numberOption: function (value, fallback, min) {
+    if (value === undefined || value === null || value === "") {
+      return fallback;
+    }
+    const n = Number(value);
+    if (!isFinite(n) || n < min) {
+      return fallback;
+    }
+    return n;
+  },
+
+  // Liste des variables CSS à poser en ligne : uniquement les options que
+  // l'utilisateur a écrites dans config.js (this.data.config = config brute,
+  // avant fusion avec defaults). Un style en ligne bat toujours custom.css :
+  // les valeurs par défaut restent donc dans le CSS du module.
+  buildInlineStyles: function () {
+    const isObject = function (v) { return v !== null && typeof v === "object" && !Array.isArray(v); };
+    const raw = (this.data && isObject(this.data.config)) ? this.data.config : {};
+    const rawDisplay = isObject(raw.display) ? raw.display : {};
+    const rawFonts = isObject(rawDisplay.fontSizes) ? rawDisplay.fontSizes : {};
+    const rawColors = isObject(raw.temperatureColors) ? raw.temperatureColors : {};
+    const styles = [];
+
+    DISPLAY_CSS_OPTIONS.forEach((option) => {
+      const value = this.numberOption(rawDisplay[option[0]], null, option[2]);
+      if (value !== null) {
+        styles.push([option[1], `${value}${option[3]}`]);
+      }
+    });
+
+    FONT_CSS_OPTIONS.forEach((option) => {
+      const value = this.numberOption(rawFonts[option[0]], null, 6);
+      if (value !== null) {
+        styles.push([option[1], `${value}px`]);
+      }
+    });
+
+    COLOR_CSS_OPTIONS.forEach((option) => {
+      const value = rawColors[option[0]];
+      if (typeof value === "string" && value.trim() !== "") {
+        styles.push([option[1], value.trim()]);
+      }
+    });
+
+    return styles;
+  },
+
   // Vérifie régulièrement l'état de connexion auprès du node_helper.
   startStatusTimer: function () {
     this.stopStatusTimer();
@@ -180,9 +300,10 @@ Module.register("MMM-Bambulink", {
     return Number(value);
   },
 
-  // Formate une température
+  // Formate une température arrondie au degré : "220°"
   formatTemp: function (value) {
-    return (value !== undefined && value !== null && !isNaN(value)) ? `${value}°C` : "N/A";
+    const n = this.toNumberOrNull(value);
+    return (n !== null) ? `${Math.round(n)}°` : "N/A";
   },
 
   // Nettoie / normalise une couleur de tray Bambu
@@ -204,55 +325,43 @@ Module.register("MMM-Bambulink", {
     return `#${hex}`;
   },
 
-  // Crée une petite info AMS (humidité, température)
-  createAmsMetaItem: function (label, value) {
-    const item = document.createElement("div");
-    item.className = "bambu-ams-meta-item";
-
-    const itemLabel = document.createElement("div");
-    itemLabel.className = "bambu-ams-meta-label";
-    itemLabel.textContent = label;
-
-    const itemValue = document.createElement("div");
-    itemValue.className = "bambu-ams-meta-value";
-    itemValue.textContent = value;
-
-    item.appendChild(itemLabel);
-    item.appendChild(itemValue);
-    return item;
+  // Crée un élément avec une classe et un texte
+  createText: function (tag, className, text) {
+    const element = document.createElement(tag);
+    element.className = className;
+    element.textContent = text;
+    return element;
   },
 
-  // Crée la carte d'un emplacement AMS (nom, couleur, type de filament)
+  // Crée la carte d'un emplacement AMS (couleur, nom, type de filament)
   createAmsSlot: function (slot) {
     const slotCard = document.createElement("div");
     slotCard.className = "bambu-ams-slot";
     if (slot.active) {
       slotCard.classList.add("is-active");
     }
+    // Le node_helper envoie "Vide" pour un emplacement sans bobine.
+    const isEmpty = !slot.tray_type || slot.tray_type === "Vide";
+    if (isEmpty) {
+      slotCard.classList.add("is-empty");
+    }
 
     const slotHeader = document.createElement("div");
     slotHeader.className = "bambu-ams-slot-header";
 
-    const slotName = document.createElement("div");
-    slotName.className = "bambu-ams-slot-name";
-    slotName.textContent = slot.label || `Slot ${Number(slot.id) + 1}`;
-
+    // La couleur réelle de la bobine est une donnée : elle reste en ligne.
     const colorBox = document.createElement("span");
     colorBox.className = "bambu-ams-slot-color";
     const normalizedColor = this.normalizeTrayColor(slot.tray_color);
-    if (normalizedColor) {
+    if (normalizedColor && !isEmpty) {
       colorBox.style.backgroundColor = normalizedColor;
     }
 
-    slotHeader.appendChild(slotName);
     slotHeader.appendChild(colorBox);
-
-    const slotType = document.createElement("div");
-    slotType.className = "bambu-ams-slot-type";
-    slotType.textContent = slot.tray_type || "Vide";
+    slotHeader.appendChild(this.createText("div", "bambu-ams-slot-name bambu-label", slot.label || `Slot ${Number(slot.id) + 1}`));
 
     slotCard.appendChild(slotHeader);
-    slotCard.appendChild(slotType);
+    slotCard.appendChild(this.createText("div", "bambu-ams-slot-type bambu-value", slot.tray_type || "Vide"));
     return slotCard;
   },
 
@@ -262,137 +371,58 @@ Module.register("MMM-Bambulink", {
     return (mode === "graph") ? "graph" : "tiles";
   },
 
-  // Crée une cellule de synthèse pour la tuile principale
+  // Crée une cellule de synthèse : libellé au-dessus, valeur dessous
   createSummaryCell: function (label, value) {
     const cell = document.createElement("div");
     cell.className = "bambu-summary-cell";
-
-    const cellLabel = document.createElement("div");
-    cellLabel.className = "bambu-summary-label";
-    cellLabel.textContent = label;
-
-    const cellValue = document.createElement("div");
-    cellValue.className = "bambu-summary-value";
-    cellValue.textContent = value;
-
-    cell.appendChild(cellLabel);
-    cell.appendChild(cellValue);
-
+    cell.appendChild(this.createText("div", "bambu-summary-label bambu-label", label));
+    cell.appendChild(this.createText("div", "bambu-summary-value bambu-value", value));
     return cell;
   },
 
-  // Crée un élément de légende pour le graphe
-  createLegendItem: function (label, color) {
+  // Crée un élément de légende pour le graphe (couleur portée par la classe)
+  createLegendItem: function (label, key) {
     const item = document.createElement("div");
-    item.className = "bambu-legend-item";
+    item.className = `bambu-legend-item is-${key}`;
 
-    const dot = document.createElement("span");
-    dot.className = "bambu-legend-dot";
-    dot.style.backgroundColor = color;
+    const swatch = document.createElement("span");
+    swatch.className = "bambu-swatch";
 
-    const text = document.createElement("span");
-    text.className = "bambu-legend-text";
-    text.textContent = label;
-
-    item.appendChild(dot);
-    item.appendChild(text);
-
+    item.appendChild(swatch);
+    item.appendChild(this.createText("span", "bambu-legend-text", label));
     return item;
   },
 
-  // Crée une carte température au format vertical
-  createTemperatureCard: function (label, currentValue, targetValue, colorClass, accentColor, options) {
-    const cardOptions = options || {};
-    const showTarget = cardOptions.showTarget !== false;
-
+  // Crée une colonne température : repère couleur + libellé, valeur, consigne
+  createTemperatureCard: function (label, key, currentValue, targetValue) {
     const card = document.createElement("div");
-    card.className = `bambu-temp-card ${colorClass}`;
-    card.style.setProperty("--temp-accent", accentColor);
+    card.className = `bambu-temp-card is-${key}`;
 
     const top = document.createElement("div");
-    top.className = "bambu-temp-card-top";
+    top.className = "bambu-temp-label bambu-label";
 
-    const title = document.createElement("div");
-    title.className = "bambu-temp-label";
-    title.textContent = label;
-
-    top.appendChild(title);
-
-    if (showTarget) {
-      const target = document.createElement("div");
-      target.className = "bambu-temp-target";
-      target.textContent = (targetValue !== undefined && targetValue !== null && !isNaN(targetValue))
-        ? `${targetValue}°C`
-        : "N/A";
-      top.appendChild(target);
-    }
+    const swatch = document.createElement("span");
+    swatch.className = "bambu-swatch";
+    top.appendChild(swatch);
+    top.appendChild(document.createTextNode(label));
 
     const value = document.createElement("div");
-    value.className = "bambu-temp-value";
-    value.textContent = this.formatTemp(currentValue);
+    value.className = "bambu-value";
+    value.appendChild(this.createText("span", "bambu-temp-value", this.formatTemp(currentValue)));
 
-    const meter = document.createElement("div");
-    meter.className = "bambu-temp-meter";
-
-    const meterFill = document.createElement("div");
-    meterFill.className = "bambu-temp-meter-fill";
-
-    let ratio = 0;
-    if (
-      currentValue !== undefined && currentValue !== null && !isNaN(currentValue) &&
-      targetValue !== undefined && targetValue !== null && !isNaN(targetValue) &&
-      Number(targetValue) > 0
-    ) {
-      ratio = Math.min(Number(currentValue) / Number(targetValue), 1);
-    } else if (currentValue !== undefined && currentValue !== null && !isNaN(currentValue)) {
-      ratio = Math.min(Number(currentValue) / 300, 1);
+    if (this.toNumberOrNull(targetValue) !== null) {
+      value.appendChild(this.createText("span", "bambu-temp-target", ` / ${this.formatTemp(targetValue)}`));
     }
-
-    meterFill.style.width = `${Math.max(0, Math.min(100, ratio * 100))}%`;
-    meter.appendChild(meterFill);
 
     card.appendChild(top);
     card.appendChild(value);
-    card.appendChild(meter);
-
     return card;
-  },
-
-  // Convertit un HEX en rgba
-  hexToRgba: function (hex, alpha) {
-    const sanitized = String(hex || "").replace("#", "").trim();
-    const full = sanitized.length === 3
-      ? sanitized.split("").map(function (char) { return char + char; }).join("")
-      : sanitized.substring(0, 6);
-
-    // Composante illisible => 255 (blanc). Attention : 0 est une valeur valide.
-    const channel = function (part) {
-      const n = parseInt(part, 16);
-      return isNaN(n) ? 255 : n;
-    };
-    const r = channel(full.substring(0, 2));
-    const g = channel(full.substring(2, 4));
-    const b = channel(full.substring(4, 6));
-
-    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-  },
-
-  // Dessine un rectangle arrondi pour le fond du canvas
-  roundRect: function (ctx, x, y, width, height, radius) {
-    const r = Math.min(radius, width / 2, height / 2);
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.arcTo(x + width, y, x + width, y + height, r);
-    ctx.arcTo(x + width, y + height, x, y + height, r);
-    ctx.arcTo(x, y + height, x, y, r);
-    ctx.arcTo(x, y, x + width, y, r);
-    ctx.closePath();
   },
 
   // Durée de la fenêtre du graphe en ms.
   getGraphWindowMs: function () {
-    const minutes = (this.config.display && this.config.display.graphMinutes) || 30;
-    return minutes * 60 * 1000;
+    const display = this.config.display || {};
+    return this.numberOption(display.graphMinutes, 30, 1) * 60 * 1000;
   },
 
   // Ajoute un point dans l'historique local.
@@ -444,7 +474,9 @@ Module.register("MMM-Bambulink", {
     }
   },
 
-  // Dessine le graphe des températures sur les X dernières minutes
+  // Dessine le graphe des températures sur les X dernières minutes.
+  // Police et couleurs viennent du CSS calculé du module : le graphe suit
+  // donc --font-primary, --color-text-dimmed et les variables --bambu-….
   drawTemperatureGraph: function (canvas) {
     if (!canvas) {
       return;
@@ -453,25 +485,38 @@ Module.register("MMM-Bambulink", {
     const history = this.temperatureHistory || [];
     const display = this.config.display || {};
     const colors = this.config.temperatureColors || {};
+    const fontSizes = display.fontSizes || {};
 
-    const width = Math.max(canvas.clientWidth || 0, display.width || 320);
-    const height = display.graphHeight || 120;
+    const computed = window.getComputedStyle(canvas);
+    const readVar = function (name) { return computed.getPropertyValue(name).trim(); };
 
-    canvas.width = width;
-    canvas.height = height;
+    const width = canvas.clientWidth || this.numberOption(display.width, 320, 50);
+    const height = canvas.clientHeight || this.numberOption(display.graphHeight, 100, 20);
+
+    // Netteté sur les écrans à forte densité de pixels
+    const ratio = window.devicePixelRatio || 1;
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
 
     const ctx = canvas.getContext("2d");
     if (!ctx) {
       return;
     }
-
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0, 0, width, height);
 
+    const labelSize = parseFloat(readVar("--bambu-graph-label-size")) || this.numberOption(fontSizes.graphLabel, 12, 6);
+    const font = `${labelSize}px ${computed.fontFamily || "sans-serif"}`;
+    const textColor = readVar("--bambu-text-dimmed") || readVar("--color-text-dimmed") || "#666";
+    const gridColor = readVar("--bambu-graph-grid-color") || "rgba(255, 255, 255, 0.08)";
+
+    // Marges mesurées avec la police réelle : les graduations restent entières
+    ctx.font = font;
     const padding = {
-      top: 10,
-      right: 8,
-      bottom: 20,
-      left: 28
+      top: Math.ceil(labelSize / 2) + 2,
+      right: Math.ceil(ctx.measureText("0m").width / 2) + 2,
+      bottom: labelSize + 6,
+      left: Math.ceil(ctx.measureText("000°").width) + 6
     };
 
     const graphWidth = width - padding.left - padding.right;
@@ -482,32 +527,18 @@ Module.register("MMM-Bambulink", {
     }
 
     const now = Date.now();
-    const maxMinutes = display.graphMinutes || 30;
+    const maxMinutes = this.numberOption(display.graphMinutes, 30, 1);
     const minTs = now - (maxMinutes * 60 * 1000);
 
-    const series = [
-      {
-        key: "nozzle",
-        color: colors.nozzle || "#ff4d4f",
-        values: history.filter(function (p) { return p.nozzle !== null; }).map(function (p) {
-          return { ts: p.ts, value: p.nozzle };
+    const series = ["nozzle", "bed", "chamber"].map(function (key) {
+      return {
+        key: key,
+        color: readVar(`--bambu-${key}-color`) || colors[key],
+        values: history.filter(function (p) { return p[key] !== null; }).map(function (p) {
+          return { ts: p.ts, value: p[key] };
         })
-      },
-      {
-        key: "bed",
-        color: colors.bed || "#ff9f1a",
-        values: history.filter(function (p) { return p.bed !== null; }).map(function (p) {
-          return { ts: p.ts, value: p.bed };
-        })
-      },
-      {
-        key: "chamber",
-        color: colors.chamber || "#4da3ff",
-        values: history.filter(function (p) { return p.chamber !== null; }).map(function (p) {
-          return { ts: p.ts, value: p.chamber };
-        })
-      }
-    ];
+      };
+    });
 
     const allValues = [];
     series.forEach(function (serie) {
@@ -520,8 +551,8 @@ Module.register("MMM-Bambulink", {
 
     if (!allValues.length) {
       ctx.save();
-      ctx.fillStyle = "rgba(255,255,255,0.45)";
-      ctx.font = `${display.fontSizes?.graphLabel || 10}px Arial`;
+      ctx.fillStyle = textColor;
+      ctx.font = font;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText("Aucune donnée", width / 2, height / 2);
@@ -540,37 +571,32 @@ Module.register("MMM-Bambulink", {
     }
 
     const xFromTs = (ts) => {
-      const ratio = (ts - minTs) / (maxMinutes * 60 * 1000);
-      return padding.left + (Math.max(0, Math.min(1, ratio)) * graphWidth);
+      const r = (ts - minTs) / (maxMinutes * 60 * 1000);
+      return padding.left + (Math.max(0, Math.min(1, r)) * graphWidth);
     };
 
     const yFromValue = (value) => {
-      const ratio = (value - minValue) / (maxValue - minValue);
-      return padding.top + graphHeight - (ratio * graphHeight);
+      const r = (value - minValue) / (maxValue - minValue);
+      return padding.top + graphHeight - (r * graphHeight);
     };
 
-    ctx.save();
-    ctx.fillStyle = "rgba(255,255,255,0.03)";
-    this.roundRect(ctx, 0.5, 0.5, width - 1, height - 1, 10);
-    ctx.fill();
-    ctx.restore();
+    const xStep = maxMinutes >= 20 ? 5 : 2;
 
     if (display.graphShowGrid !== false) {
       ctx.save();
-      ctx.strokeStyle = "rgba(255,255,255,0.08)";
+      ctx.strokeStyle = gridColor;
       ctx.lineWidth = 1;
 
       for (let i = 0; i <= 4; i++) {
-        const y = padding.top + (graphHeight / 4) * i;
+        const y = Math.round(padding.top + (graphHeight / 4) * i) + 0.5;
         ctx.beginPath();
         ctx.moveTo(padding.left, y);
         ctx.lineTo(width - padding.right, y);
         ctx.stroke();
       }
 
-      const xStep = maxMinutes >= 20 ? 5 : 2;
       for (let i = 0; i <= maxMinutes; i += xStep) {
-        const x = padding.left + (graphWidth * (i / maxMinutes));
+        const x = Math.round(padding.left + (graphWidth * (i / maxMinutes))) + 0.5;
         ctx.beginPath();
         ctx.moveTo(x, padding.top);
         ctx.lineTo(x, padding.top + graphHeight);
@@ -580,9 +606,10 @@ Module.register("MMM-Bambulink", {
       ctx.restore();
     }
 
+    // Graduations : températures à gauche, minutes en bas
     ctx.save();
-    ctx.fillStyle = "rgba(255,255,255,0.48)";
-    ctx.font = `${display.fontSizes?.graphLabel || 10}px Arial`;
+    ctx.fillStyle = textColor;
+    ctx.font = font;
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
 
@@ -592,24 +619,17 @@ Module.register("MMM-Bambulink", {
       ctx.fillText(`${Math.round(value)}°`, padding.left - 5, y);
     }
 
-    ctx.restore();
-
-    ctx.save();
-    ctx.fillStyle = "rgba(255,255,255,0.48)";
-    ctx.font = `${display.fontSizes?.graphLabel || 10}px Arial`;
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
 
-    const xStep = maxMinutes >= 20 ? 5 : 2;
     for (let i = 0; i <= maxMinutes; i += xStep) {
       const x = padding.left + (graphWidth * (i / maxMinutes));
-      const label = `${maxMinutes - i}m`;
-      ctx.fillText(label, x, padding.top + graphHeight + 5);
+      ctx.fillText(`${maxMinutes - i}m`, x, padding.top + graphHeight + 4);
     }
 
     ctx.restore();
 
-    const lineWidth = display.graphLineWidth || 2;
+    const lineWidth = this.numberOption(display.graphLineWidth, 2, 0.5);
     const showFill = display.graphShowFill !== false;
     const showDots = display.graphShowDots === true;
 
@@ -622,61 +642,45 @@ Module.register("MMM-Bambulink", {
         return;
       }
 
-      ctx.save();
-      ctx.strokeStyle = serie.color;
-      ctx.lineWidth = lineWidth;
-      ctx.lineJoin = "round";
-      ctx.lineCap = "round";
-
-      ctx.beginPath();
-      visibleValues.forEach((point, index) => {
-        const x = xFromTs(point.ts);
-        const y = yFromValue(point.value);
-
-        if (index === 0) {
-          ctx.moveTo(x, y);
-        } else {
-          ctx.lineTo(x, y);
-        }
-      });
-      ctx.stroke();
-
-      if (showFill && visibleValues.length > 1) {
-        const gradient = ctx.createLinearGradient(0, padding.top, 0, padding.top + graphHeight);
-        gradient.addColorStop(0, this.hexToRgba(serie.color, 0.18));
-        gradient.addColorStop(1, this.hexToRgba(serie.color, 0.01));
-
+      const tracePath = () => {
         ctx.beginPath();
         visibleValues.forEach((point, index) => {
           const x = xFromTs(point.ts);
           const y = yFromValue(point.value);
-
           if (index === 0) {
             ctx.moveTo(x, y);
           } else {
             ctx.lineTo(x, y);
           }
         });
+      };
 
-        const lastX = xFromTs(visibleValues[visibleValues.length - 1].ts);
-        const firstX = xFromTs(visibleValues[0].ts);
+      ctx.save();
 
-        ctx.lineTo(lastX, padding.top + graphHeight);
-        ctx.lineTo(firstX, padding.top + graphHeight);
+      // Remplissage uni et léger sous la courbe (pas de dégradé)
+      if (showFill && visibleValues.length > 1) {
+        tracePath();
+        ctx.lineTo(xFromTs(visibleValues[visibleValues.length - 1].ts), padding.top + graphHeight);
+        ctx.lineTo(xFromTs(visibleValues[0].ts), padding.top + graphHeight);
         ctx.closePath();
-
-        ctx.fillStyle = gradient;
+        ctx.globalAlpha = 0.12;
+        ctx.fillStyle = serie.color;
         ctx.fill();
+        ctx.globalAlpha = 1;
       }
 
-      if (showDots) {
-        visibleValues.forEach((point) => {
-          const x = xFromTs(point.ts);
-          const y = yFromValue(point.value);
+      ctx.strokeStyle = serie.color;
+      ctx.lineWidth = lineWidth;
+      ctx.lineJoin = "round";
+      ctx.lineCap = "round";
+      tracePath();
+      ctx.stroke();
 
+      if (showDots) {
+        ctx.fillStyle = serie.color;
+        visibleValues.forEach((point) => {
           ctx.beginPath();
-          ctx.arc(x, y, 2.5, 0, Math.PI * 2);
-          ctx.fillStyle = serie.color;
+          ctx.arc(xFromTs(point.ts), yFromValue(point.value), 2.5, 0, Math.PI * 2);
           ctx.fill();
         });
       }
@@ -696,46 +700,41 @@ Module.register("MMM-Bambulink", {
     }, 60);
   },
 
+  // Message simple (connexion, hors ligne, configuration incomplète)
+  createMessage: function (wrapper, text) {
+    wrapper.appendChild(this.createText("div", "bambu-message", text));
+    return wrapper;
+  },
+
   getDom: function () {
     const wrapper = document.createElement("div");
     wrapper.className = "mmm-bambulink";
 
+    // Seulement les options écrites dans config.js (voir buildInlineStyles)
+    (this.inlineStyles || []).forEach(function (style) {
+      wrapper.style.setProperty(style[0], style[1]);
+    });
+
     const display = this.config.display || {};
-    const fontSizes = display.fontSizes || {};
-    const tempColors = this.config.temperatureColors || {};
     const temperatureDisplayMode = this.getTemperatureDisplayMode();
 
-    wrapper.style.setProperty("--bambu-scale", display.scale || 1);
-    wrapper.style.setProperty("--bambu-width", `${display.width || 320}px`);
-    wrapper.style.setProperty("--bambu-base-font-size", `${fontSizes.base || 12}px`);
-    wrapper.style.setProperty("--bambu-temp-value-font-size", `${fontSizes.temperatureValue || 18}px`);
-    wrapper.style.setProperty("--bambu-temp-target-font-size", `${fontSizes.temperatureTarget || 11}px`);
-    wrapper.style.setProperty("--bambu-radius", `${display.borderRadius || 14}px`);
-    wrapper.style.setProperty("--bambu-content-gap", `${display.contentGap || 8}px`);
-    wrapper.style.setProperty("--bambu-section-gap", `${display.sectionGap || 8}px`);
-
     if (!this.config.ip || !this.config.accessCode || !this.config.serial) {
-      wrapper.textContent = "MMM-Bambulink : configuration incomplète (ip / accessCode / serial).";
-      return wrapper;
+      return this.createMessage(wrapper, "MMM-Bambulink : configuration incomplète (ip / accessCode / serial).");
     }
 
     if (this.connectionState === "offline") {
-      wrapper.textContent = "Bambu Lab : imprimante hors ligne";
+      this.createMessage(wrapper, "Bambu Lab : imprimante hors ligne");
       if (this.lastMessageAt) {
         const last = new Date(this.lastMessageAt);
         const hh = String(last.getHours()).padStart(2, "0");
         const mm = String(last.getMinutes()).padStart(2, "0");
-        const meta = document.createElement("div");
-        meta.className = "bambu-offline-meta";
-        meta.textContent = `Dernière donnée reçue à ${hh}:${mm}`;
-        wrapper.appendChild(meta);
+        wrapper.appendChild(this.createText("div", "bambu-offline-meta", `Dernière donnée reçue à ${hh}:${mm}`));
       }
       return wrapper;
     }
 
     if (!this.loaded || !this.printerStatus) {
-      wrapper.textContent = "Bambu Lab : connexion en cours…";
-      return wrapper;
+      return this.createMessage(wrapper, "Bambu Lab : connexion en cours…");
     }
 
     const s = this.printerStatus;
@@ -743,119 +742,74 @@ Module.register("MMM-Bambulink", {
     container.className = "bambu-container";
 
     // =========================
-    // Tuile synthèse principale
-    // Titre : modèle
-    // Ligne 1 : État | Job | WiFi
-    // Ligne 2 : Couche | Vitesse | Restant
+    // Synthèse
+    // Titre : modèle (masqué si printerModel est vide)
+    // Ligne 1 : État | Job | Restant
+    // Ligne 2 : Couche | Vitesse | WiFi
     // Ligne 3 : Progression
     // =========================
     const summaryCard = document.createElement("div");
     summaryCard.className = "bambu-summary-card bambu-panel";
 
-    const summaryTitle = document.createElement("div");
-    summaryTitle.className = "bambu-summary-title";
-    summaryTitle.textContent = this.config.printerModel || "Bambu Lab";
-
-    const state = s.state || "Inconnu";
-    const jobValue = s.subtask_name || "—";
-    const wifiValue = s.wifi_signal || "N/A";
+    if (this.config.printerModel) {
+      summaryCard.appendChild(this.createText("div", "bambu-summary-title", this.config.printerModel));
+    }
 
     const layerValue = (s.layer_num !== undefined && s.total_layer_num !== undefined)
       ? `${s.layer_num}/${s.total_layer_num}`
       : "N/A";
 
-    const speedValue = (s.speed_mag !== undefined || s.speed_level !== undefined)
-      ? `${(s.speed_mag !== undefined && !isNaN(s.speed_mag)) ? `${s.speed_mag}%` : "N/A"} (${speedLevelLabel(s.speed_level)})`
-      : "N/A";
-
-    const remainingValue = formatMinutesToDHM(s.remaining_time);
-
-    let progressNumber = 0;
-    if (s.progress !== undefined && !isNaN(s.progress)) {
-      progressNumber = Math.max(0, Math.min(100, Number(s.progress)));
+    // Niveau de vitesse ("Standard") ; à défaut le pourcentage
+    let speedValue = speedLevelLabel(s.speed_level);
+    if (!speedValue) {
+      speedValue = (this.toNumberOrNull(s.speed_mag) !== null) ? `${s.speed_mag} %` : "N/A";
     }
 
-    const progressValue = (s.progress !== undefined && !isNaN(s.progress))
-      ? `${s.progress}%`
-      : "N/A";
+    const progressRaw = this.toNumberOrNull(s.progress);
+    const progressNumber = (progressRaw !== null) ? Math.max(0, Math.min(100, progressRaw)) : 0;
 
     const row1 = document.createElement("div");
     row1.className = "bambu-summary-grid bambu-summary-row-1";
-    row1.appendChild(this.createSummaryCell("État", state));
-    row1.appendChild(this.createSummaryCell("Job", jobValue));
-    row1.appendChild(this.createSummaryCell("WiFi", wifiValue));
+    row1.appendChild(this.createSummaryCell("État", stateLabel(s.state)));
+    row1.appendChild(this.createSummaryCell("Job", s.subtask_name || "—"));
+    row1.appendChild(this.createSummaryCell("Restant", formatRemainingMinutes(s.remaining_time)));
 
     const row2 = document.createElement("div");
     row2.className = "bambu-summary-grid bambu-summary-row-2";
     row2.appendChild(this.createSummaryCell("Couche", layerValue));
     row2.appendChild(this.createSummaryCell("Vitesse", speedValue));
-    row2.appendChild(this.createSummaryCell("Restant", remainingValue));
+    row2.appendChild(this.createSummaryCell("WiFi", s.wifi_signal || "N/A"));
 
     const row3 = document.createElement("div");
     row3.className = "bambu-summary-progress-block";
-
-    const progressBig = document.createElement("div");
-    progressBig.className = "bambu-summary-progress-big";
-    progressBig.textContent = progressValue;
+    row3.appendChild(this.createText("div", "bambu-summary-progress-big", (progressRaw !== null) ? `${Math.round(progressNumber)} %` : "N/A"));
 
     const progressBar = document.createElement("div");
     progressBar.className = "bambu-progress-bar";
-
     const progressBarFill = document.createElement("div");
     progressBarFill.className = "bambu-progress-bar-fill";
     progressBarFill.style.width = `${progressNumber}%`;
-
     progressBar.appendChild(progressBarFill);
-    row3.appendChild(progressBig);
     row3.appendChild(progressBar);
 
-    summaryCard.appendChild(summaryTitle);
     summaryCard.appendChild(row1);
     summaryCard.appendChild(row2);
     summaryCard.appendChild(row3);
-
     container.appendChild(summaryCard);
+
+    const hasChamber = this.toNumberOrNull(s.chamber_temp) !== null;
 
     // =========================
     // Températures : un seul mode à la fois
     // =========================
     if (temperatureDisplayMode === "tiles") {
       const temperatureSection = document.createElement("div");
-      temperatureSection.className = "bambu-temperature-section";
+      temperatureSection.className = "bambu-temperature-section bambu-panel";
 
-      temperatureSection.appendChild(
-        this.createTemperatureCard(
-          "Buse",
-          s.nozzle_temp,
-          s.nozzle_target,
-          "is-nozzle",
-          tempColors.nozzle || "#ff4d4f",
-          { showTarget: true }
-        )
-      );
-
-      temperatureSection.appendChild(
-        this.createTemperatureCard(
-          "Lit",
-          s.bed_temp,
-          s.bed_target,
-          "is-bed",
-          tempColors.bed || "#ff9f1a",
-          { showTarget: true }
-        )
-      );
-
-      if (s.chamber_temp !== undefined && s.chamber_temp !== null && s.chamber_temp !== "") {
-        temperatureSection.appendChild(
-          this.createTemperatureCard(
-            "Chambre",
-            s.chamber_temp,
-            null,
-            "is-chamber",
-            tempColors.chamber || "#4da3ff",
-            { showTarget: false }
-          )
-        );
+      temperatureSection.appendChild(this.createTemperatureCard("Buse", "nozzle", s.nozzle_temp, s.nozzle_target));
+      temperatureSection.appendChild(this.createTemperatureCard("Lit", "bed", s.bed_temp, s.bed_target));
+      if (hasChamber) {
+        temperatureSection.appendChild(this.createTemperatureCard("Chambre", "chamber", s.chamber_temp, null));
       }
 
       container.appendChild(temperatureSection);
@@ -867,24 +821,23 @@ Module.register("MMM-Bambulink", {
       const amsPanel = document.createElement("div");
       amsPanel.className = "bambu-ams-line bambu-panel";
 
-      const amsTitle = document.createElement("div");
-      amsTitle.className = "bambu-ams-title";
-      // Un seul AMS : titre court "AMS" comme avant.
-      amsTitle.textContent = (amsUnits.length > 1) ? unit.label : "AMS";
-      amsPanel.appendChild(amsTitle);
+      // Titre et mesures de l'AMS sur une seule ligne
+      const amsHead = document.createElement("div");
+      amsHead.className = "bambu-ams-head";
+      // Un seul AMS : titre court "AMS".
+      amsHead.appendChild(this.createText("div", "bambu-ams-title", (amsUnits.length > 1) ? unit.label : "AMS"));
 
-      const amsMetaGrid = document.createElement("div");
-      amsMetaGrid.className = "bambu-ams-meta-grid";
-
+      const meta = [];
       if (unit.humidity !== undefined && unit.humidity !== null && unit.humidity !== "") {
-        amsMetaGrid.appendChild(this.createAmsMetaItem("Humidité", `${unit.humidity}%`));
+        meta.push(`${unit.humidity} %`);
       }
       if (unit.temp !== undefined && unit.temp !== null && unit.temp !== "") {
-        amsMetaGrid.appendChild(this.createAmsMetaItem("Temp", `${unit.temp}°C`));
+        meta.push(`${unit.temp} °C`);
       }
-      if (amsMetaGrid.childNodes.length > 0) {
-        amsPanel.appendChild(amsMetaGrid);
+      if (meta.length > 0) {
+        amsHead.appendChild(this.createText("div", "bambu-ams-meta", meta.join("  ·  ")));
       }
+      amsPanel.appendChild(amsHead);
 
       if (Array.isArray(unit.slots) && unit.slots.length > 0) {
         const slotsGrid = document.createElement("div");
@@ -910,21 +863,17 @@ Module.register("MMM-Bambulink", {
       if (display.graphShowLegend !== false) {
         const legend = document.createElement("div");
         legend.className = "bambu-graph-legend";
-
-        legend.appendChild(this.createLegendItem("Buse", tempColors.nozzle || "#ff4d4f"));
-        legend.appendChild(this.createLegendItem("Lit", tempColors.bed || "#ff9f1a"));
-
-        if (s.chamber_temp !== undefined && s.chamber_temp !== null && s.chamber_temp !== "") {
-          legend.appendChild(this.createLegendItem("Chambre", tempColors.chamber || "#4da3ff"));
+        legend.appendChild(this.createLegendItem("Buse", "nozzle"));
+        legend.appendChild(this.createLegendItem("Lit", "bed"));
+        if (hasChamber) {
+          legend.appendChild(this.createLegendItem("Chambre", "chamber"));
         }
-
         graphPanel.appendChild(legend);
       }
 
       const graphCanvas = document.createElement("canvas");
       graphCanvas.id = `${this.instanceId}-graph`;
       graphCanvas.className = "bambu-graph-canvas";
-      graphCanvas.height = display.graphHeight || 120;
 
       graphPanel.appendChild(graphCanvas);
       container.appendChild(graphPanel);

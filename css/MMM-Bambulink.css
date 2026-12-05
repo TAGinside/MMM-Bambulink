@@ -1,121 +1,115 @@
-.mmm-bambulink {
-  --bambu-scale: 1;
-  --bambu-width: 320px;
-  --bambu-base-font-size: 12px;
-  --bambu-temp-value-font-size: 18px;
-  --bambu-temp-target-font-size: 11px;
-  --bambu-radius: 14px;
-  --bambu-content-gap: 8px;
-  --bambu-section-gap: 8px;
+/* MMM-Bambulink : rendu neutre (v0.4.0)
+ *
+ * Le module suit le style du miroir : police --font-primary, couleurs
+ * --color-text, --color-text-dimmed et --color-text-bright du cœur.
+ *
+ * Chaque réglage passe par une variable --bambu-… avec une valeur par défaut
+ * écrite dans var(). Ce fichier ne DÉCLARE aucune de ces variables : on peut
+ * donc les définir dans config/custom.css, par exemple :
+ *   .MMM-Bambulink { --bambu-line-color: rgba(255, 255, 255, 0.15); }
+ * Une option écrite dans config.js (display, temperatureColors) reste
+ * prioritaire : le module la pose en style en ligne.
+ */
 
-  width: var(--bambu-width);
-  transform: scale(var(--bambu-scale));
+.mmm-bambulink {
+  width: var(--bambu-width, 320px);
+  transform: scale(var(--bambu-scale, 1));
   transform-origin: top left;
-  font-size: var(--bambu-base-font-size);
-  color: rgba(255, 255, 255, 0.92);
+  font-family: var(--bambu-font, var(--font-primary)), sans-serif;
+  font-size: var(--bambu-font-size, 16px);
+  line-height: 1.2;
+  color: var(--bambu-text, var(--color-text));
+  text-align: left;
 }
 
 .mmm-bambulink .bambu-container {
   display: flex;
   flex-direction: column;
-  gap: var(--bambu-section-gap);
 }
 
+/* Panneaux transparents, séparés par un filet */
 .mmm-bambulink .bambu-panel {
-  background: linear-gradient(180deg, rgba(18, 18, 20, 0.92) 0%, rgba(8, 8, 10, 0.96) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  border-radius: var(--bambu-radius);
-  box-shadow:
-    0 6px 18px rgba(0, 0, 0, 0.26),
-    inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  display: flex;
+  flex-direction: column;
+  gap: var(--bambu-gap, 8px);
+  padding: var(--bambu-panel-padding, 0);
+  background: var(--bambu-panel-bg, transparent);
+  border-radius: var(--bambu-radius, 0);
+}
+
+.mmm-bambulink .bambu-panel + .bambu-panel {
+  margin-top: var(--bambu-section-gap, 10px);
+  padding-top: var(--bambu-section-gap, 10px);
+  border-top: 1px solid var(--bambu-line-color, rgba(255, 255, 255, 0.15));
+}
+
+/* Libellés et valeurs communs */
+.mmm-bambulink .bambu-label {
+  font-size: var(--bambu-label-size, 13px);
+  color: var(--bambu-text-dimmed, var(--color-text-dimmed));
+  white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mmm-bambulink .bambu-value {
+  color: var(--bambu-text, var(--color-text));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ==========================
-   TUILE SYNTHÈSE PRINCIPALE
+   SYNTHÈSE
    ========================== */
 
-.mmm-bambulink .bambu-summary-card {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px;
-}
-
 .mmm-bambulink .bambu-summary-title {
-  font-size: 11px;
-  line-height: 1.1;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.74);
+  color: var(--bambu-text-bright, var(--color-text-bright));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .mmm-bambulink .bambu-summary-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  gap: var(--bambu-gap, 8px);
 }
 
 .mmm-bambulink .bambu-summary-cell {
-  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
-}
-
-.mmm-bambulink .bambu-summary-label {
-  font-size: 10px;
-  line-height: 1.1;
-  color: rgba(255, 255, 255, 0.42);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.mmm-bambulink .bambu-summary-value {
-  font-size: 12px;
-  line-height: 1.25;
-  color: rgba(255, 255, 255, 0.94);
-  font-weight: 600;
-  word-break: break-word;
+  min-width: 0;
 }
 
 .mmm-bambulink .bambu-summary-progress-block {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-top: 2px;
+  align-items: center;
+  gap: 12px;
 }
 
 .mmm-bambulink .bambu-summary-progress-big {
-  font-size: 30px;
+  flex: 0 0 auto;
+  font-size: var(--bambu-progress-size, 32px);
   line-height: 1;
-  font-weight: 700;
-  color: #ffffff;
-  letter-spacing: -0.03em;
+  color: var(--bambu-text-bright, var(--color-text-bright));
   font-variant-numeric: tabular-nums;
 }
 
-/* Barre de progression */
-
 .mmm-bambulink .bambu-progress-bar {
-  width: 100%;
-  height: 10px;
-  border-radius: 999px;
+  flex: 1 1 auto;
+  height: var(--bambu-progress-height, 4px);
+  background: var(--bambu-progress-track, rgba(255, 255, 255, 0.15));
+  border-radius: var(--bambu-radius, 0);
   overflow: hidden;
-  background: rgba(255, 255, 255, 0.08);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 
 .mmm-bambulink .bambu-progress-bar-fill {
-  height: 100%;
   width: 0;
-  border-radius: inherit;
-  background: linear-gradient(90deg, #2ee59d 0%, #37d67a 50%, #5cf2b3 100%);
-  box-shadow:
-    0 0 12px rgba(46, 229, 157, 0.22),
-    inset 0 0 6px rgba(255, 255, 255, 0.15);
-  transition: width 400ms ease;
+  height: 100%;
+  background: var(--bambu-progress-color, var(--color-text-bright));
 }
 
 /* ==========================
@@ -125,141 +119,82 @@
 .mmm-bambulink .bambu-temperature-section {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--bambu-content-gap);
+  gap: var(--bambu-gap, 8px);
 }
 
 .mmm-bambulink .bambu-temp-card {
-  --temp-accent: #ffffff;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-  padding: 10px 10px 9px;
-  border-radius: var(--bambu-radius);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.035) 0%, rgba(255, 255, 255, 0.02) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.05);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.02);
-}
-
-.mmm-bambulink .bambu-temp-card-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 14px;
-}
-
-.mmm-bambulink .bambu-temp-label {
-  font-size: 10px;
-  line-height: 1.1;
-  color: rgba(255, 255, 255, 0.46);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.mmm-bambulink .bambu-temp-target {
-  font-size: var(--bambu-temp-target-font-size);
-  line-height: 1.1;
-  color: rgba(255, 255, 255, 0.50);
-  font-variant-numeric: tabular-nums;
-}
-
-.mmm-bambulink .bambu-temp-value {
-  font-size: var(--bambu-temp-value-font-size);
-  line-height: 1;
-  font-weight: 700;
-  color: var(--temp-accent);
-  font-variant-numeric: tabular-nums;
-}
-
-.mmm-bambulink .bambu-temp-meter {
-  width: 100%;
-  height: 6px;
-  border-radius: 999px;
-  overflow: hidden;
-  background: rgba(255, 255, 255, 0.07);
-}
-
-.mmm-bambulink .bambu-temp-meter-fill {
-  width: 0;
-  height: 100%;
-  border-radius: inherit;
-  background: linear-gradient(90deg, var(--temp-accent) 0%, rgba(255, 255, 255, 0.95) 100%);
-  box-shadow: 0 0 12px rgba(255, 255, 255, 0.10);
-  transition: width 400ms ease;
-}
-
-.mmm-bambulink .bambu-temp-card.is-nozzle {
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 77, 79, 0.10),
-    0 0 0 rgba(0, 0, 0, 0);
-}
-
-.mmm-bambulink .bambu-temp-card.is-bed {
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 159, 26, 0.10),
-    0 0 0 rgba(0, 0, 0, 0);
-}
-
-.mmm-bambulink .bambu-temp-card.is-chamber {
-  box-shadow:
-    inset 0 0 0 1px rgba(77, 163, 255, 0.10),
-    0 0 0 rgba(0, 0, 0, 0);
-}
-
-/* ==========================
-   AMS
-   ========================== */
-
-.mmm-bambulink .bambu-ams-line {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px;
-}
-
-.mmm-bambulink .bambu-ams-title {
-  font-size: 11px;
-  line-height: 1.1;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.74);
-}
-
-.mmm-bambulink .bambu-ams-meta-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.mmm-bambulink .bambu-ams-meta-item {
   display: flex;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
 }
 
-.mmm-bambulink .bambu-ams-meta-label {
-  font-size: 10px;
-  line-height: 1.1;
-  color: rgba(255, 255, 255, 0.42);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+/* Couleur de chaque température : temperatureColors dans config.js,
+   ou --bambu-nozzle-color / --bambu-bed-color / --bambu-chamber-color. */
+.mmm-bambulink .is-nozzle {
+  --bambu-temp-color: var(--bambu-nozzle-color, #ff4d4f);
 }
 
-.mmm-bambulink .bambu-ams-meta-value {
-  font-size: 12px;
-  line-height: 1.2;
-  font-weight: 600;
-  color: rgba(255, 255, 255, 0.92);
+.mmm-bambulink .is-bed {
+  --bambu-temp-color: var(--bambu-bed-color, #ff9f1a);
+}
+
+.mmm-bambulink .is-chamber {
+  --bambu-temp-color: var(--bambu-chamber-color, #4da3ff);
+}
+
+.mmm-bambulink .bambu-temp-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Repère carré à la couleur de la température */
+.mmm-bambulink .bambu-swatch {
+  flex: 0 0 auto;
+  width: var(--bambu-swatch-size, 10px);
+  height: var(--bambu-swatch-size, 10px);
+  background: var(--bambu-temp-color, var(--color-text-dimmed));
+  border-radius: var(--bambu-radius, 0);
+}
+
+.mmm-bambulink .bambu-temp-value {
+  font-size: var(--bambu-temp-size, 16px);
+  color: var(--bambu-text-bright, var(--color-text-bright));
+}
+
+.mmm-bambulink .bambu-temp-target {
+  font-size: var(--bambu-temp-target-size, 13px);
+  color: var(--bambu-text-dimmed, var(--color-text-dimmed));
+}
+
+/* ==========================
+   AMS
+   ========================== */
+
+.mmm-bambulink .bambu-ams-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--bambu-gap, 8px);
+}
+
+.mmm-bambulink .bambu-ams-title {
+  color: var(--bambu-text-bright, var(--color-text-bright));
+  white-space: nowrap;
+}
+
+.mmm-bambulink .bambu-ams-meta {
+  font-size: var(--bambu-label-size, 13px);
+  color: var(--bambu-text-dimmed, var(--color-text-dimmed));
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
 .mmm-bambulink .bambu-ams-slots-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--bambu-gap, 8px);
 }
 
 /* AMS HT : un seul emplacement, sur toute la largeur */
@@ -267,117 +202,78 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
+/* Le cadre transparent garde la même taille pour l'emplacement actif */
 .mmm-bambulink .bambu-ams-slot {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 2px;
   min-width: 0;
-  padding: 9px 10px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.025);
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  transition:
-    border-color 220ms ease,
-    background 220ms ease,
-    box-shadow 220ms ease;
+  padding: 3px 4px;
+  margin: -4px -5px;
+  border: 1px solid transparent;
+  border-radius: var(--bambu-radius, 0);
 }
 
 .mmm-bambulink .bambu-ams-slot.is-active {
-  border-color: rgba(46, 229, 157, 0.45);
-  background: linear-gradient(180deg, rgba(46, 229, 157, 0.10) 0%, rgba(46, 229, 157, 0.04) 100%);
-  box-shadow:
-    0 0 0 1px rgba(46, 229, 157, 0.10),
-    0 0 16px rgba(46, 229, 157, 0.08);
+  border-color: var(--bambu-active-color, var(--color-text-bright));
 }
 
 .mmm-bambulink .bambu-ams-slot-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
+  min-width: 0;
 }
 
-.mmm-bambulink .bambu-ams-slot-name {
-  font-size: 11px;
-  line-height: 1.1;
-  font-weight: 700;
-  color: rgba(255, 255, 255, 0.88);
-}
-
+/* Couleur réelle de la bobine (posée en ligne par le module). Le filet
+   garde visible une bobine noire sur le fond noir. */
 .mmm-bambulink .bambu-ams-slot-color {
   flex: 0 0 auto;
-  width: 14px;
-  height: 14px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.14);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+  width: var(--bambu-swatch-size, 10px);
+  height: var(--bambu-swatch-size, 10px);
+  background: transparent;
+  border: 1px solid var(--bambu-line-color, rgba(255, 255, 255, 0.15));
+  border-radius: var(--bambu-radius, 0);
 }
 
-.mmm-bambulink .bambu-ams-slot-type {
-  font-size: 11px;
-  line-height: 1.25;
-  color: rgba(255, 255, 255, 0.60);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.mmm-bambulink .bambu-ams-slot.is-empty .bambu-ams-slot-type {
+  color: var(--bambu-text-dimmed, var(--color-text-dimmed));
 }
 
 /* ==========================
    GRAPHE
    ========================== */
 
-.mmm-bambulink .bambu-graph-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px;
-}
-
 .mmm-bambulink .bambu-graph-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 12px;
 }
 
 .mmm-bambulink .bambu-legend-item {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-}
-
-.mmm-bambulink .bambu-legend-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 999px;
-  flex: 0 0 auto;
-}
-
-.mmm-bambulink .bambu-legend-text {
-  font-size: 10px;
-  line-height: 1;
-  color: rgba(255, 255, 255, 0.65);
+  font-size: var(--bambu-label-size, 13px);
+  color: var(--bambu-text-dimmed, var(--color-text-dimmed));
 }
 
 .mmm-bambulink .bambu-graph-canvas {
   display: block;
   width: 100%;
-  height: auto;
-  border-radius: 10px;
+  height: var(--bambu-graph-height, 100px);
 }
 
 /* ==========================
-   HORS LIGNE
+   MESSAGES (connexion, hors ligne, configuration)
    ========================== */
+
+.mmm-bambulink .bambu-message {
+  color: var(--bambu-text, var(--color-text));
+}
 
 .mmm-bambulink .bambu-offline-meta {
   margin-top: 4px;
-  font-size: 11px;
-  color: rgba(255, 255, 255, 0.5);
-}
-
-@media screen and (min-width: 500px) {
-  .mmm-bambulink .bambu-summary-progress-big {
-    font-size: 34px;
-  }
+  font-size: var(--bambu-label-size, 13px);
+  color: var(--bambu-text-dimmed, var(--color-text-dimmed));
 }
