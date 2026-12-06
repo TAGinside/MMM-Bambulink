@@ -2,6 +2,13 @@
  * Module : MMM-Bambulink (front-end)
  */
 
+// Le cœur charge ce fichier comme un script classique : tout ce qui est
+// déclaré au premier niveau serait global et pourrait entrer en conflit avec
+// un autre module (même nom de constante = le module ne se charge plus).
+// D'où cette fonction englobante.
+(function () {
+"use strict";
+
 // Nombre maximal de points conservés pour le graphe des températures.
 const MAX_GRAPH_POINTS = 720;
 
@@ -33,66 +40,17 @@ const COLOR_CSS_OPTIONS = [
   ["chamber", "--bambu-chamber-color"]
 ];
 
-// Libellés de l'état de l'imprimante (gcode_state), sans capitales.
-const STATE_LABELS = {
-  IDLE: "Inactive",
-  INIT: "Démarrage",
-  PREPARE: "Préparation",
-  SLICING: "Découpage",
-  RUNNING: "En cours",
-  PAUSE: "En pause",
-  FINISH: "Terminée",
-  FAILED: "Échec",
-  OFFLINE: "Hors ligne",
-  UNKNOWN: "Inconnu"
-};
+// Clés de traduction de l'état de l'imprimante (gcode_state).
+const STATE_KEYS = ["IDLE", "INIT", "PREPARE", "SLICING", "RUNNING", "PAUSE", "FINISH", "FAILED", "OFFLINE", "UNKNOWN"];
 
-// Helper : convertit des minutes en "2 h 14 min" ou "1 j 3 h"
-function formatRemainingMinutes(minutes) {
-  const total = parseInt(minutes, 10);
-  if (isNaN(total) || total < 0) {
-    return "N/A";
-  }
-
-  const days = Math.floor(total / (24 * 60));
-  const hours = Math.floor((total % (24 * 60)) / 60);
-  const mins = total % 60;
-
-  if (days > 0) {
-    return `${days} j ${hours} h`;
-  }
-  if (hours > 0) {
-    return `${hours} h ${mins} min`;
-  }
-  return `${mins} min`;
-}
-
-// Helper : label pour le niveau de vitesse (spd_lvl)
-function speedLevelLabel(level) {
-  switch (parseInt(level, 10)) {
-    case 1: return "Silencieux";
-    case 2: return "Standard";
-    case 3: return "Sport";
-    case 4: return "Insensé";
-    default: return null;
-  }
-}
-
-// Helper : état lisible, sans capitales. Un état inconnu garde seulement
-// sa première lettre en majuscule.
-function stateLabel(state) {
-  if (state === undefined || state === null || state === "") {
-    return "Inconnu";
-  }
-  const key = String(state).toUpperCase();
-  if (STATE_LABELS[key]) {
-    return STATE_LABELS[key];
-  }
-  const lower = String(state).toLowerCase();
-  return lower.charAt(0).toUpperCase() + lower.slice(1);
-}
+// Clés de traduction du niveau de vitesse (spd_lvl).
+const SPEED_KEYS = { 1: "SPEED_SILENT", 2: "SPEED_STANDARD", 3: "SPEED_SPORT", 4: "SPEED_LUDICROUS" };
 
 Module.register("MMM-Bambulink", {
+  // Le node_helper lit la config côté serveur (global.configRedacted), qui
+  // n'existe que depuis MagicMirror² 2.37.0.
+  requiresVersion: "2.37.0",
+
   // Configuration par défaut
   defaults: {
     ip: "",
@@ -149,6 +107,15 @@ Module.register("MMM-Bambulink", {
     }
   },
 
+  // L'anglais est cité en premier : c'est la langue de secours du cœur quand
+  // "language" n'a pas de fichier de traduction.
+  getTranslations: function () {
+    return {
+      en: "translations/en.json",
+      fr: "translations/fr.json"
+    };
+  },
+
   start: function () {
     // MagicMirror ne fusionne que le premier niveau de "config" avec "defaults"
     // (sauf si "configDeepMerge: true" est mis dans config.js, pas ici) :
@@ -164,7 +131,13 @@ Module.register("MMM-Bambulink", {
     this.printerStatus = null;
     this.loaded = false;
     this.connectionState = "connecting";
+    this.connectionReason = null;
     this.lastMessageAt = null;
+
+    // Empreinte des valeurs affichées : on ne redessine que si elle change.
+    this.renderKey = null;
+    // Données reçues pendant que le module était masqué : à redessiner au resume().
+    this.pendingRedraw = false;
 
     this.lastKnownTemps = {
       nozzle: null,
@@ -180,9 +153,13 @@ Module.register("MMM-Bambulink", {
 
     // Le node_helper est partagé entre toutes les instances (une par imprimante) :
     // chaque message porte l'identifiant de l'instance.
+    // On envoie la config telle qu'écrite dans config.js (this.data.config, avant
+    // fusion avec defaults) : le helper s'en sert seulement pour retrouver
+    // l'entrée de config.js côté serveur, et prend l'IP, le code d'accès et le
+    // numéro de série dans config.js, jamais dans ce message.
     this.sendSocketNotification("BAMBULINK_CONFIG", {
       identifier: this.identifier,
-      config: this.config
+      config: this.data.config
     });
 
     this.statusTimer = null;
@@ -286,10 +263,53 @@ Module.register("MMM-Bambulink", {
     this.sendSocketNotification("BAMBULINK_RESUME", { identifier: this.identifier });
     this.sendSocketNotification("BAMBULINK_REQUEST_STATUS", { identifier: this.identifier });
     this.startStatusTimer();
+    if (this.pendingRedraw) {
+      this.pendingRedraw = false;
+      this.updateDom();
+    }
   },
 
   getStyles: function () {
     return [this.file("css/MMM-Bambulink.css")];
+  },
+
+  // Convertit des minutes en "2 h 14 min" ou "1 j 3 h" (selon la langue)
+  formatRemainingMinutes: function (minutes) {
+    const total = parseInt(minutes, 10);
+    if (isNaN(total) || total < 0) {
+      return "N/A";
+    }
+
+    const days = Math.floor(total / (24 * 60));
+    const hours = Math.floor((total % (24 * 60)) / 60);
+    const mins = total % 60;
+
+    if (days > 0) {
+      return this.translate("TIME_DAYS_HOURS", { days: days, hours: hours });
+    }
+    if (hours > 0) {
+      return this.translate("TIME_HOURS_MINUTES", { hours: hours, minutes: mins });
+    }
+    return this.translate("TIME_MINUTES", { minutes: mins });
+  },
+
+  // Libellé du niveau de vitesse (spd_lvl), ou null s'il est inconnu
+  speedLevelLabel: function (level) {
+    const key = SPEED_KEYS[parseInt(level, 10)];
+    return key ? this.translate(key) : null;
+  },
+
+  // État lisible. Un état inconnu garde seulement sa première lettre en majuscule.
+  stateLabel: function (state) {
+    if (state === undefined || state === null || state === "") {
+      return this.translate("STATE_UNKNOWN");
+    }
+    const key = String(state).toUpperCase();
+    if (STATE_KEYS.indexOf(key) !== -1) {
+      return this.translate(`STATE_${key}`);
+    }
+    const lower = String(state).toLowerCase();
+    return lower.charAt(0).toUpperCase() + lower.slice(1);
   },
 
   // Convertit une valeur en nombre exploitable ou null
@@ -340,8 +360,8 @@ Module.register("MMM-Bambulink", {
     if (slot.active) {
       slotCard.classList.add("is-active");
     }
-    // Le node_helper envoie "Vide" pour un emplacement sans bobine.
-    const isEmpty = !slot.tray_type || slot.tray_type === "Vide";
+    // Le node_helper envoie tray_type: null pour un emplacement sans bobine.
+    const isEmpty = !slot.tray_type;
     if (isEmpty) {
       slotCard.classList.add("is-empty");
     }
@@ -361,7 +381,7 @@ Module.register("MMM-Bambulink", {
     slotHeader.appendChild(this.createText("div", "bambu-ams-slot-name bambu-label", slot.label || `Slot ${Number(slot.id) + 1}`));
 
     slotCard.appendChild(slotHeader);
-    slotCard.appendChild(this.createText("div", "bambu-ams-slot-type bambu-value", slot.tray_type || "Vide"));
+    slotCard.appendChild(this.createText("div", "bambu-ams-slot-type bambu-value", isEmpty ? this.translate("EMPTY") : slot.tray_type));
     return slotCard;
   },
 
@@ -425,7 +445,8 @@ Module.register("MMM-Bambulink", {
     return this.numberOption(display.graphMinutes, 30, 1) * 60 * 1000;
   },
 
-  // Ajoute un point dans l'historique local.
+  // Ajoute un point dans l'historique local. Retourne true si un point a été
+  // ajouté (le graphe doit alors être redessiné).
   // Les imprimantes envoient jusqu'à un message par seconde : on espace les
   // points pour que les MAX_GRAPH_POINTS couvrent toute la fenêtre du graphe.
   addTemperatureSnapshot: function (status) {
@@ -448,7 +469,7 @@ Module.register("MMM-Bambulink", {
     const minSpacing = this.getGraphWindowMs() / MAX_GRAPH_POINTS;
     const last = this.temperatureHistory[this.temperatureHistory.length - 1];
     if (last && now - last.ts < minSpacing) {
-      return;
+      return false;
     }
 
     this.temperatureHistory.push({
@@ -459,6 +480,7 @@ Module.register("MMM-Bambulink", {
     });
 
     this.pruneTemperatureHistory();
+    return true;
   },
 
   // Garde uniquement les X dernières minutes
@@ -555,7 +577,7 @@ Module.register("MMM-Bambulink", {
       ctx.font = font;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText("Aucune donnée", width / 2, height / 2);
+      ctx.fillText(this.translate("NO_DATA"), width / 2, height / 2);
       ctx.restore();
       return;
     }
@@ -718,23 +740,29 @@ Module.register("MMM-Bambulink", {
     const display = this.config.display || {};
     const temperatureDisplayMode = this.getTemperatureDisplayMode();
 
-    if (!this.config.ip || !this.config.accessCode || !this.config.serial) {
-      return this.createMessage(wrapper, "MMM-Bambulink : configuration incomplète (ip / accessCode / serial).");
+    if (!this.config.ip || !this.config.accessCode || !this.config.serial ||
+        this.connectionReason === "CONFIG_INCOMPLETE") {
+      return this.createMessage(wrapper, this.translate("CONFIG_INCOMPLETE"));
+    }
+
+    // Le helper n'a trouvé aucune entrée de config.js correspondant à cet affichage.
+    if (this.connectionReason === "CONFIG_NOT_FOUND") {
+      return this.createMessage(wrapper, this.translate("CONFIG_NOT_FOUND"));
     }
 
     if (this.connectionState === "offline") {
-      this.createMessage(wrapper, "Bambu Lab : imprimante hors ligne");
+      this.createMessage(wrapper, this.translate("OFFLINE"));
       if (this.lastMessageAt) {
         const last = new Date(this.lastMessageAt);
         const hh = String(last.getHours()).padStart(2, "0");
         const mm = String(last.getMinutes()).padStart(2, "0");
-        wrapper.appendChild(this.createText("div", "bambu-offline-meta", `Dernière donnée reçue à ${hh}:${mm}`));
+        wrapper.appendChild(this.createText("div", "bambu-offline-meta", this.translate("LAST_DATA", { time: `${hh}:${mm}` })));
       }
       return wrapper;
     }
 
     if (!this.loaded || !this.printerStatus) {
-      return this.createMessage(wrapper, "Bambu Lab : connexion en cours…");
+      return this.createMessage(wrapper, this.translate("CONNECTING"));
     }
 
     const s = this.printerStatus;
@@ -760,7 +788,7 @@ Module.register("MMM-Bambulink", {
       : "N/A";
 
     // Niveau de vitesse ("Standard") ; à défaut le pourcentage
-    let speedValue = speedLevelLabel(s.speed_level);
+    let speedValue = this.speedLevelLabel(s.speed_level);
     if (!speedValue) {
       speedValue = (this.toNumberOrNull(s.speed_mag) !== null) ? `${s.speed_mag} %` : "N/A";
     }
@@ -770,15 +798,15 @@ Module.register("MMM-Bambulink", {
 
     const row1 = document.createElement("div");
     row1.className = "bambu-summary-grid bambu-summary-row-1";
-    row1.appendChild(this.createSummaryCell("État", stateLabel(s.state)));
-    row1.appendChild(this.createSummaryCell("Job", s.subtask_name || "—"));
-    row1.appendChild(this.createSummaryCell("Restant", formatRemainingMinutes(s.remaining_time)));
+    row1.appendChild(this.createSummaryCell(this.translate("LABEL_STATE"), this.stateLabel(s.state)));
+    row1.appendChild(this.createSummaryCell(this.translate("LABEL_JOB"), s.subtask_name || "—"));
+    row1.appendChild(this.createSummaryCell(this.translate("LABEL_REMAINING"), this.formatRemainingMinutes(s.remaining_time)));
 
     const row2 = document.createElement("div");
     row2.className = "bambu-summary-grid bambu-summary-row-2";
-    row2.appendChild(this.createSummaryCell("Couche", layerValue));
-    row2.appendChild(this.createSummaryCell("Vitesse", speedValue));
-    row2.appendChild(this.createSummaryCell("WiFi", s.wifi_signal || "N/A"));
+    row2.appendChild(this.createSummaryCell(this.translate("LABEL_LAYER"), layerValue));
+    row2.appendChild(this.createSummaryCell(this.translate("LABEL_SPEED"), speedValue));
+    row2.appendChild(this.createSummaryCell(this.translate("LABEL_WIFI"), s.wifi_signal || "N/A"));
 
     const row3 = document.createElement("div");
     row3.className = "bambu-summary-progress-block";
@@ -806,10 +834,10 @@ Module.register("MMM-Bambulink", {
       const temperatureSection = document.createElement("div");
       temperatureSection.className = "bambu-temperature-section bambu-panel";
 
-      temperatureSection.appendChild(this.createTemperatureCard("Buse", "nozzle", s.nozzle_temp, s.nozzle_target));
-      temperatureSection.appendChild(this.createTemperatureCard("Lit", "bed", s.bed_temp, s.bed_target));
+      temperatureSection.appendChild(this.createTemperatureCard(this.translate("NOZZLE"), "nozzle", s.nozzle_temp, s.nozzle_target));
+      temperatureSection.appendChild(this.createTemperatureCard(this.translate("BED"), "bed", s.bed_temp, s.bed_target));
       if (hasChamber) {
-        temperatureSection.appendChild(this.createTemperatureCard("Chambre", "chamber", s.chamber_temp, null));
+        temperatureSection.appendChild(this.createTemperatureCard(this.translate("CHAMBER"), "chamber", s.chamber_temp, null));
       }
 
       container.appendChild(temperatureSection);
@@ -863,10 +891,10 @@ Module.register("MMM-Bambulink", {
       if (display.graphShowLegend !== false) {
         const legend = document.createElement("div");
         legend.className = "bambu-graph-legend";
-        legend.appendChild(this.createLegendItem("Buse", "nozzle"));
-        legend.appendChild(this.createLegendItem("Lit", "bed"));
+        legend.appendChild(this.createLegendItem(this.translate("NOZZLE"), "nozzle"));
+        legend.appendChild(this.createLegendItem(this.translate("BED"), "bed"));
         if (hasChamber) {
-          legend.appendChild(this.createLegendItem("Chambre", "chamber"));
+          legend.appendChild(this.createLegendItem(this.translate("CHAMBER"), "chamber"));
         }
         graphPanel.appendChild(legend);
       }
@@ -888,33 +916,83 @@ Module.register("MMM-Bambulink", {
     return wrapper;
   },
 
+  // Empreinte de ce que le module affiche : nombres arrondis comme à l'écran
+  // (températures au degré, progression au pour cent).
+  computeRenderKey: function (status) {
+    try {
+      return JSON.stringify(status, function (key, value) {
+        return (typeof value === "number") ? Math.round(value) : value;
+      });
+    } catch (e) {
+      return null;
+    }
+  },
+
+  // Le message concerne-t-il cette instance ?
+  isForMe: function (payload) {
+    if (!payload) {
+      return false;
+    }
+    if (Array.isArray(payload.identifiers)) {
+      return payload.identifiers.indexOf(this.identifier) !== -1;
+    }
+    return payload.identifier === this.identifier;
+  },
+
   socketNotificationReceived: function (notification, payload) {
     // Le node_helper répond à toutes les instances : on ne garde que nos messages.
-    if (!payload || payload.identifier !== this.identifier) {
+    if (!this.isForMe(payload)) {
       return;
     }
 
     if (notification === "BAMBULINK_STATUS") {
+      const status = Object.assign({}, payload);
+      delete status.identifiers;
+
       this.loaded = true;
+      const wasOnline = (this.connectionState === "online");
       this.connectionState = "online";
+      this.connectionReason = null;
       this.lastMessageAt = Date.now();
-      this.printerStatus = payload || {};
+      this.printerStatus = status;
 
       // Historise les températures pour alimenter le graphe
-      this.addTemperatureSnapshot(this.printerStatus);
+      const pointAdded = this.addTemperatureSnapshot(status);
 
-      // Pas d'animation : les statuts arrivent jusqu'à une fois par seconde
-      // et un fondu à chaque message ferait clignoter le module.
-      this.updateDom();
+      // Les imprimantes envoient jusqu'à un message par seconde : on ne
+      // redessine que si une valeur affichée change ou si le graphe gagne un
+      // point, et jamais quand le module est masqué (économie pour le Pi).
+      const key = this.computeRenderKey(status);
+      const graphChanged = pointAdded && this.getTemperatureDisplayMode() === "graph";
+      if (!wasOnline || key === null || key !== this.renderKey || graphChanged) {
+        this.renderKey = key;
+        if (this.hidden) {
+          this.pendingRedraw = true;
+        } else {
+          // Pas d'animation : un fondu à chaque message ferait clignoter le module.
+          this.updateDom();
+        }
+      }
     } else if (notification === "BAMBULINK_CONNECTION") {
       const state = payload.state || "connecting";
+      const reason = payload.reason || null;
       if (payload.lastMessageAt) {
         this.lastMessageAt = payload.lastMessageAt;
       }
-      if (state !== this.connectionState) {
+      if (state !== this.connectionState || reason !== this.connectionReason) {
         this.connectionState = state;
-        this.updateDom(300);
+        this.connectionReason = reason;
+        if (this.hidden) {
+          this.pendingRedraw = true;
+        } else {
+          // Sans fondu : un updateDom animé pose son contenu après le fondu.
+          // Si un statut arrive pendant ce temps, l'ancien contenu (« connexion
+          // en cours… ») remplacerait le nouveau, et comme on ne redessine plus
+          // à chaque message, il resterait affiché.
+          this.updateDom();
+        }
       }
     }
   }
 });
+})();
