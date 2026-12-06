@@ -5,6 +5,7 @@
 "use strict";
 
 const NodeHelper = require("node_helper");
+const Log = require("logger");
 const mqtt = require("mqtt");
 
 // Intervalle minimal entre deux demandes d'état complet ("pushall").
@@ -16,30 +17,55 @@ const DEFAULT_PUSHALL_INTERVAL = 5 * 60 * 1000;
 const TRAY_EXTERNAL = 254; // bobine externe
 const TRAY_NONE = 255;     // aucun filament chargé
 
+// Nombre maximal d'identifiants d'affichage rattachés à une même imprimante.
+// En usage normal il y en a un (l'identifiant est le même sur tous les écrans) :
+// la limite empêche un client de gonfler la liste avec de faux identifiants.
+const MAX_SUBSCRIBERS = 20;
+
+// Codes envoyés au navigateur à la place du texte brut des erreurs : le détail
+// (adresse, port, message système) reste dans les logs du Pi. Sinon, un appareil
+// du réseau pourrait se servir des messages d'erreur pour sonder le réseau.
+const REASONS = {
+  CONFIG_NOT_FOUND: "CONFIG_NOT_FOUND",
+  CONFIG_INCOMPLETE: "CONFIG_INCOMPLETE",
+  AUTH_FAILED: "AUTH_FAILED",
+  UNREACHABLE: "UNREACHABLE",
+  CLOSED: "CLOSED",
+  NO_DATA: "NO_DATA",
+  ERROR: "ERROR"
+};
+
 module.exports = NodeHelper.create({
+  // global.config et global.configRedacted (lus plus bas) existent dans le cœur
+  // depuis la v2.37.0, et le socket n'y est filtré par ipWhitelist que depuis
+  // cette version.
+  requiresVersion: "2.37.0",
+
   start: function () {
-    // Un seul node_helper est partagé par toutes les instances du module :
-    // chaque instance (une par imprimante) a donc sa propre "session",
-    // indexée par l'identifiant de l'instance.
+    // Un seul node_helper est partagé par toutes les instances du module.
+    // Une "session" = une imprimante déclarée dans config.js, indexée par la
+    // position de son entrée dans config.modules. Tous les écrans qui
+    // affichent cette imprimante partagent la même connexion MQTT.
     this.sessions = {};
-    this.log("helper started");
+    this.log("info", "helper démarré");
   },
 
   // Le logger du cœur ajoute déjà "[MMM-Bambulink]" : pas de nom de module ici.
   // Seuls les 4 derniers caractères du numéro de série sont écrits (secret).
-  log: function (msg, session) {
+  log: function (level, msg, session) {
+    const write = (typeof Log[level] === "function") ? Log[level] : Log.log;
     if (session) {
       const serial = String(session.config.serial || "");
-      console.log(`[imprimante …${serial.slice(-4)}]`, msg);
+      write(`[imprimante …${serial.slice(-4)}] ${msg}`);
     } else {
-      console.log(msg);
+      write(msg);
     }
   },
 
   stop: function () {
     const self = this;
-    Object.keys(this.sessions).forEach(function (id) {
-      self.closeSession(self.sessions[id]);
+    Object.keys(this.sessions).forEach(function (key) {
+      self.closeSession(self.sessions[key]);
     });
     this.sessions = {};
   },
@@ -48,17 +74,17 @@ module.exports = NodeHelper.create({
     // Une exception non attrapée ici ferait tomber tout le serveur MagicMirror.
     try {
       const identifier = payload && payload.identifier;
-      if (!identifier) {
-        this.log(`Notification ${notification} sans identifiant ignorée`);
+      if (!this.isValidIdentifier(identifier)) {
+        this.log("warn", `Notification ${notification} sans identifiant valide ignorée`);
         return;
       }
 
       if (notification === "BAMBULINK_CONFIG") {
-        this.openSession(identifier, payload.config || {});
+        this.attach(identifier, payload.config);
         return;
       }
 
-      const session = this.sessions[identifier];
+      const session = this.findSessionOf(identifier);
       if (!session) {
         return;
       }
@@ -66,37 +92,161 @@ module.exports = NodeHelper.create({
       if (notification === "BAMBULINK_REQUEST_STATUS") {
         // L'imprimante envoie ses statuts en continu via MQTT ; on renvoie
         // simplement l'état de connexion courant (utile après un rechargement du front).
-        this.sendConnectionState(session);
+        this.sendConnectionState(session, [identifier]);
       } else if (notification === "BAMBULINK_SUSPEND") {
         // Module masqué : on garde la connexion (le graphe continue de se remplir)
-        // mais on arrête de solliciter l'imprimante.
-        session.suspended = true;
-        this.stopPushallTimer(session);
+        // mais on arrête de solliciter l'imprimante, si plus aucun affichage ne la montre.
+        session.suspendedBy.add(identifier);
+        this.updateSuspended(session);
       } else if (notification === "BAMBULINK_RESUME") {
-        session.suspended = false;
-        this.requestFullStatus(session);
-        this.startPushallTimer(session);
+        session.suspendedBy.delete(identifier);
+        this.updateSuspended(session);
       }
     } catch (e) {
-      this.log("Erreur inattendue (" + notification + "): " + (e && e.stack ? e.stack : e));
+      this.log("error", "Erreur inattendue (" + notification + "): " + (e && e.stack ? e.stack : e));
     }
   },
 
   // ---------------------------------------------------------------------------
-  // Sessions (une par instance du module)
+  // Configuration lue côté serveur
   // ---------------------------------------------------------------------------
 
-  openSession: function (identifier, config) {
-    // Rechargement du front : la même instance renvoie sa config, on repart à zéro.
-    if (this.sessions[identifier]) {
-      this.closeSession(this.sessions[identifier]);
+  // Identifiant donné par le cœur : "module_<n>_MMM-Bambulink" (le nom peut
+  // être précédé d'un sous-dossier).
+  isValidIdentifier: function (identifier) {
+    if (typeof identifier !== "string" || identifier.length > 200) {
+      return false;
+    }
+    const match = /^module_\d+_(.+)$/.exec(identifier);
+    return Boolean(match) && this.isOwnModule(match[1]);
+  },
+
+  isOwnModule: function (moduleName) {
+    return typeof moduleName === "string" && moduleName.split("/").pop() === this.name;
+  },
+
+  // Forme comparable d'une config (même ordre de clés des deux côtés, puisque
+  // les deux viennent du même config.js).
+  canonical: function (value) {
+    try {
+      return JSON.stringify((value === undefined || value === null) ? {} : value);
+    } catch (e) {
+      return null;
+    }
+  },
+
+  // Retrouve l'entrée de config.js qui correspond à la config envoyée par le
+  // navigateur. Le navigateur envoie sa config telle qu'écrite dans config.js
+  // (version masquée : "**SECRET_…**" à la place des secrets). Le cœur remet
+  // les vrais secrets dans ce que reçoit le helper, sauf avec cors: "allowAll" :
+  // on compare donc avec la config complète et avec la version masquée.
+  // L'IP, le code et le numéro de série utilisés viennent toujours de
+  // config.js côté serveur, jamais du navigateur : une config modifiée par un
+  // appareil du réseau (autre IP, par exemple) ne correspond à aucune entrée.
+  findPrinterEntry: function (rawConfig) {
+    const full = (global.config && Array.isArray(global.config.modules)) ? global.config.modules : [];
+    const redacted = (global.configRedacted && Array.isArray(global.configRedacted.modules)) ? global.configRedacted.modules : [];
+    const wanted = this.canonical(rawConfig);
+    if (wanted === null) {
+      return null;
     }
 
-    const session = {
-      identifier: identifier,
+    for (let i = 0; i < full.length; i++) {
+      const entry = full[i];
+      if (!entry || entry.disabled === true || !this.isOwnModule(entry.module)) {
+        continue;
+      }
+      const masked = redacted[i] && this.isOwnModule(redacted[i].module) ? redacted[i].config : undefined;
+      if (this.canonical(entry.config) === wanted || (masked !== undefined && this.canonical(masked) === wanted)) {
+        return { key: `printer_${i}`, config: entry.config || {} };
+      }
+    }
+    return null;
+  },
+
+  // ---------------------------------------------------------------------------
+  // Sessions (une par imprimante déclarée dans config.js)
+  // ---------------------------------------------------------------------------
+
+  findSessionOf: function (identifier) {
+    const keys = Object.keys(this.sessions);
+    for (let i = 0; i < keys.length; i++) {
+      if (this.sessions[keys[i]].subscribers.has(identifier)) {
+        return this.sessions[keys[i]];
+      }
+    }
+    return null;
+  },
+
+  // Rattache un affichage (identifiant) à l'imprimante qui correspond à sa config.
+  attach: function (identifier, rawConfig) {
+    const entry = this.findPrinterEntry(rawConfig);
+    if (!entry) {
+      this.log("warn", `Aucune entrée de config.js ne correspond à ${identifier} : connexion refusée. Après une modification de config.js, redémarre MagicMirror.`);
+      this.sendRefusal(identifier, REASONS.CONFIG_NOT_FOUND);
+      return;
+    }
+
+    const config = entry.config;
+    if (!config.ip || !config.accessCode || !config.serial) {
+      this.log("warn", "Configuration incomplète pour MQTT (ip / accessCode / serial)");
+      this.sendRefusal(identifier, REASONS.CONFIG_INCOMPLETE);
+      return;
+    }
+
+    // Un affichage ne suit qu'une imprimante à la fois.
+    const previous = this.findSessionOf(identifier);
+    if (previous && previous.key !== entry.key) {
+      previous.subscribers.delete(identifier);
+      previous.suspendedBy.delete(identifier);
+      if (previous.subscribers.size === 0) {
+        this.closeSession(previous);
+        delete this.sessions[previous.key];
+      } else {
+        this.updateSuspended(previous);
+      }
+    }
+
+    let session = this.sessions[entry.key];
+    if (!session) {
+      session = this.createSession(entry.key, config);
+      this.sessions[entry.key] = session;
+    }
+
+    if (!session.subscribers.has(identifier)) {
+      if (session.subscribers.size >= MAX_SUBSCRIBERS) {
+        this.log("warn", "Trop d'affichages pour cette imprimante : demande ignorée", session);
+        return;
+      }
+      session.subscribers.add(identifier);
+    }
+    // Un affichage qui (re)demande sa config est visible.
+    session.suspendedBy.delete(identifier);
+
+    if (!session.client) {
+      this.connectMqtt(session);
+    } else {
+      // Écran ouvert ou rechargé : la connexion existe déjà, on ne la relance
+      // pas (avant la v0.5.0, chaque écran redémarrait la connexion MQTT).
+      this.updateSuspended(session);
+      this.sendConnectionState(session, [identifier]);
+      if (session.lastStatus) {
+        this.sendStatus(session, [identifier]);
+      }
+    }
+  },
+
+  createSession: function (key, config) {
+    return {
+      key: key,
       config: config,
+      subscribers: new Set(),
+      // Affichages qui ont masqué le module (suspend) : l'imprimante n'est
+      // plus sollicitée quand tous les affichages l'ont masquée.
+      suspendedBy: new Set(),
       client: null,
       connectionState: "connecting",
+      lastReason: null,
       lastMessageAt: null,
       watchdog: null,
       pushallTimer: null,
@@ -106,10 +256,10 @@ module.exports = NodeHelper.create({
       lastErrorLogged: null,
       // Copie cumulée du bloc "print" : les P1 / A1 n'envoient que les champs
       // modifiés, l'état complet n'arrive qu'en réponse à un "pushall".
-      printCache: {}
+      printCache: {},
+      // Dernier statut envoyé, renvoyé tel quel à un écran qui s'ouvre.
+      lastStatus: null
     };
-    this.sessions[identifier] = session;
-    this.connectMqtt(session);
   },
 
   closeSession: function (session) {
@@ -119,10 +269,60 @@ module.exports = NodeHelper.create({
       try {
         session.client.end(true);
       } catch (e) {
-        this.log("Erreur à la fermeture MQTT: " + e, session);
+        this.log("warn", "Erreur à la fermeture MQTT: " + e, session);
       }
       session.client = null;
     }
+  },
+
+  // Suspend ou relance les demandes "pushall" selon les affichages visibles.
+  updateSuspended: function (session) {
+    let allHidden = session.subscribers.size > 0;
+    session.subscribers.forEach(function (id) {
+      if (!session.suspendedBy.has(id)) {
+        allHidden = false;
+      }
+    });
+
+    if (allHidden && !session.suspended) {
+      session.suspended = true;
+      this.stopPushallTimer(session);
+    } else if (!allHidden && session.suspended) {
+      session.suspended = false;
+      this.requestFullStatus(session);
+      this.startPushallTimer(session);
+    }
+  },
+
+  // ---------------------------------------------------------------------------
+  // Envois au navigateur
+  // ---------------------------------------------------------------------------
+
+  // Le helper répond à toutes les instances : chaque message liste les
+  // identifiants concernés, et chaque instance ne garde que les siens.
+  sendRefusal: function (identifier, reason) {
+    this.sendSocketNotification("BAMBULINK_CONNECTION", {
+      identifiers: [identifier],
+      state: "offline",
+      reason: reason,
+      lastMessageAt: null
+    });
+  },
+
+  sendConnectionState: function (session, identifiers) {
+    this.sendSocketNotification("BAMBULINK_CONNECTION", {
+      identifiers: identifiers || Array.from(session.subscribers),
+      state: session.connectionState,
+      reason: session.lastReason,
+      lastMessageAt: session.lastMessageAt
+    });
+  },
+
+  sendStatus: function (session, identifiers) {
+    const payload = Object.assign({}, session.lastStatus, {
+      identifiers: identifiers || Array.from(session.subscribers)
+    });
+    this.sendSocketNotification("BAMBULINK_STATUS", payload);
   },
 
   // ---------------------------------------------------------------------------
@@ -132,19 +332,25 @@ module.exports = NodeHelper.create({
   setConnectionState: function (session, state, reason) {
     const changed = (session.connectionState !== state);
     session.connectionState = state;
+    session.lastReason = reason || null;
     if (changed) {
-      this.log(`Etat connexion: ${state}${reason ? " (" + reason + ")" : ""}`, session);
+      this.log("info", `Etat connexion: ${state}${reason ? " (" + reason + ")" : ""}`, session);
     }
-    this.sendConnectionState(session, reason);
+    this.sendConnectionState(session);
   },
 
-  sendConnectionState: function (session, reason) {
-    this.sendSocketNotification("BAMBULINK_CONNECTION", {
-      identifier: session.identifier,
-      state: session.connectionState,
-      reason: reason || null,
-      lastMessageAt: session.lastMessageAt
-    });
+  // Traduit une erreur MQTT ou réseau en code pour le navigateur.
+  reasonFromError: function (err) {
+    const code = err && err.code;
+    const text = String((err && err.message) || err || "");
+    if (code === 4 || code === 5 || code === 134 || code === 135 || /not authori[sz]ed|bad user ?name or password/i.test(text)) {
+      return REASONS.AUTH_FAILED;
+    }
+    if (["ECONNREFUSED", "EHOSTUNREACH", "ENETUNREACH", "ETIMEDOUT", "ENOTFOUND", "EAI_AGAIN"].indexOf(code) !== -1 ||
+        /timeout|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH/i.test(text)) {
+      return REASONS.UNREACHABLE;
+    }
+    return REASONS.ERROR;
   },
 
   // Une imprimante éteinte ne ferme pas toujours proprement la connexion TCP :
@@ -157,12 +363,12 @@ module.exports = NodeHelper.create({
       try {
         if (session.connectionState === "online" && session.lastMessageAt &&
             Date.now() - session.lastMessageAt > timeout) {
-          self.setConnectionState(session, "offline", "aucune donnée reçue");
+          self.setConnectionState(session, "offline", REASONS.NO_DATA);
           // Force une reconnexion propre.
           self.connectMqtt(session, true);
         }
       } catch (e) {
-        self.log("Erreur watchdog: " + e, session);
+        self.log("error", "Erreur watchdog: " + e, session);
       }
     }, 5000);
   },
@@ -219,7 +425,7 @@ module.exports = NodeHelper.create({
       });
       session.client.publish(topic, payload);
     } catch (e) {
-      this.log("Erreur envoi pushall: " + e, session);
+      this.log("warn", "Erreur envoi pushall: " + e, session);
     }
   },
 
@@ -229,22 +435,18 @@ module.exports = NodeHelper.create({
 
   connectMqtt: function (session, keepState) {
     const config = session.config;
-    if (!config || !config.ip || !config.accessCode || !config.serial) {
-      this.log("Configuration incomplète pour MQTT (ip / accessCode / serial)");
-      return;
-    }
 
     if (session.client) {
       try {
         session.client.end(true);
       } catch (e) {
-        this.log("Erreur à la fermeture MQTT: " + e, session);
+        this.log("warn", "Erreur à la fermeture MQTT: " + e, session);
       }
       session.client = null;
     }
 
     const host = config.ip;
-    const port = config.mqttPort || 8883;
+    const port = Number(config.mqttPort) || 8883;
     const useTLS = (config.useTLS !== false);
 
     const url = useTLS
@@ -254,14 +456,17 @@ module.exports = NodeHelper.create({
     const options = {
       username: "bblp",
       password: config.accessCode,
-      // Les imprimantes Bambu utilisent un certificat auto-signé.
+      // Les imprimantes Bambu utilisent un certificat signé par l'autorité
+      // Bambu, que le module ne vérifie pas (choix documenté dans le README,
+      // section "Security") : un appareil qui se fait passer pour l'imprimante
+      // sur le réseau local pourrait recevoir le code d'accès.
       rejectUnauthorized: false,
       keepalive: 30,          // détecte plus vite une imprimante éteinte
       connectTimeout: 10000,  // échec de connexion après 10 s
       reconnectPeriod: 10000  // nouvelle tentative toutes les 10 s
     };
 
-    this.log(`Connexion MQTT à ${url}`, session);
+    this.log("info", `Connexion MQTT à ${url}`, session);
     if (!keepState) {
       this.setConnectionState(session, "connecting");
     }
@@ -270,7 +475,8 @@ module.exports = NodeHelper.create({
     try {
       client = mqtt.connect(url, options);
     } catch (e) {
-      this.setConnectionState(session, "offline", "connexion impossible: " + (e && e.message ? e.message : e));
+      this.log("error", "Connexion impossible: " + (e && e.message ? e.message : e), session);
+      this.setConnectionState(session, "offline", this.reasonFromError(e));
       return;
     }
     session.client = client;
@@ -279,14 +485,14 @@ module.exports = NodeHelper.create({
     // Ignore les événements d'un ancien client remplacé par une reconnexion
     // ou d'une session fermée.
     const isCurrent = function () {
-      return session.client === client && self.sessions[session.identifier] === session;
+      return session.client === client && self.sessions[session.key] === session;
     };
     this.startWatchdog(session);
     this.startPushallTimer(session);
 
     client.on("connect", function () {
       if (!isCurrent()) return;
-      self.log("Connecté au broker MQTT Bambu", session);
+      self.log("info", "Connecté au broker MQTT Bambu", session);
       session.lastMessageAt = Date.now();
       session.lastErrorLogged = null;
 
@@ -294,10 +500,10 @@ module.exports = NodeHelper.create({
       client.subscribe(topic, function (err) {
         if (!isCurrent()) return;
         if (err) {
-          self.log("Erreur abonnement topic: " + err, session);
+          self.log("error", "Erreur abonnement topic: " + err, session);
         } else {
           // Le topic contient le numéro de série complet : ne pas l'écrire.
-          self.log("Abonné au topic des rapports", session);
+          self.log("info", "Abonné au topic des rapports", session);
           // Demande un état complet pour ne pas attendre le prochain rapport.
           self.requestFullStatus(session);
         }
@@ -309,24 +515,27 @@ module.exports = NodeHelper.create({
       const text = String(err);
       if (text !== session.lastErrorLogged) {
         session.lastErrorLogged = text;
-        self.log("Erreur MQTT: " + text, session);
+        self.log("warn", "Erreur MQTT: " + text, session);
       }
-      self.setConnectionState(session, "offline", err && err.message ? err.message : text);
+      self.setConnectionState(session, "offline", self.reasonFromError(err));
     });
 
     client.on("close", function () {
       if (!isCurrent()) return;
       // Imprimante éteinte : chaque tentative échouée se termine par "close".
-      // On n'écrit la fermeture que si la connexion était établie.
+      // On n'écrit la fermeture que si la connexion était établie, et on garde
+      // la raison d'une erreur déjà reçue (code refusé, injoignable…).
       if (session.connectionState === "online") {
-        self.log("Connexion MQTT fermée", session);
+        self.log("info", "Connexion MQTT fermée", session);
+        self.setConnectionState(session, "offline", REASONS.CLOSED);
+      } else {
+        self.setConnectionState(session, "offline", session.lastReason || REASONS.CLOSED);
       }
-      self.setConnectionState(session, "offline", "connexion fermée");
     });
 
     client.on("offline", function () {
       if (!isCurrent()) return;
-      self.setConnectionState(session, "offline", "imprimante injoignable");
+      self.setConnectionState(session, "offline", session.lastReason || REASONS.UNREACHABLE);
     });
 
     client.on("message", function (topic, message) {
@@ -336,7 +545,7 @@ module.exports = NodeHelper.create({
         try {
           json = JSON.parse(message.toString());
         } catch (e) {
-          self.log("JSON invalide reçu: " + e, session);
+          self.log("warn", "JSON invalide reçu: " + e, session);
           return;
         }
 
@@ -353,11 +562,10 @@ module.exports = NodeHelper.create({
         // Rapports incrémentaux : on fusionne le message dans l'état connu
         // pour ne pas perdre les champs absents (AMS, couche, températures…).
         self.mergeDeep(session.printCache, json.print);
-        const status = self.extractStatus({ print: session.printCache });
-        status.identifier = session.identifier;
-        self.sendSocketNotification("BAMBULINK_STATUS", status);
+        session.lastStatus = self.extractStatus({ print: session.printCache });
+        self.sendStatus(session);
       } catch (e) {
-        self.log("Erreur traitement message: " + (e && e.stack ? e.stack : e), session);
+        self.log("error", "Erreur traitement message: " + (e && e.stack ? e.stack : e), session);
       }
     });
   },
@@ -484,7 +692,8 @@ module.exports = NodeHelper.create({
           id: trayId,
           global_id: globalId,
           label: self.slotLabel(amsId, trayId),
-          tray_type: self.isFilled(tray.tray_type) ? tray.tray_type : "Vide",
+          // null = emplacement vide (le texte affiché est traduit côté navigateur)
+          tray_type: self.isFilled(tray.tray_type) ? tray.tray_type : null,
           tray_color: self.isFilled(tray.tray_color) ? tray.tray_color : null,
           active: (trayNow !== null && globalId === trayNow)
         };

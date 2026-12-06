@@ -11,6 +11,9 @@ MMM-Bambulink connects to your printer over the local network using Bambu Lab's 
 
 ## Requirements
 
+- **MagicMirror² 2.37.0 or later** (check with `grep '"version"' ~/MagicMirror/package.json`). On an older version the module is not loaded and the MagicMirror² logs say so. Stay on `v0.4.2` if you cannot update yet.
+- Node.js: the version required by your MagicMirror² (see its release notes).
+
 To use this module, you need the following information:
 
 - The IP address of your Bambu Lab printer
@@ -22,7 +25,7 @@ You can find them on the printer screen (network / LAN settings and device infor
 ## Key Features
 
 - Monitor your Bambu Lab printer directly from MagicMirror².
-- Secure local connection using **MQTT/TLS** on port **8883**.
+- Local connection using **MQTT over TLS** on port **8883** (encrypted; the printer certificate is not verified, see [Security](#security)).
 - Real-time updates pushed by the printer, plus a periodic full status request (`pushallInterval`).
 - Support for **incremental reports** (P1 / A1 series and others): partial MQTT messages are merged into the last known state, so the AMS, layer, job name and temperatures stay displayed between two full reports.
 - "Printer offline" message with the time of the last data received when the printer is switched off.
@@ -35,7 +38,9 @@ You can find them on the printer screen (network / LAN settings and device infor
   - filament color and loaded filament type for each slot,
   - slots named like in Bambu Studio (A1–A4, B1–B4…, HT1).
 - Automatic highlight of the **active AMS slot** during printing, on any AMS, including when the printer switches filament.
-- **Several printers**: add one MMM-Bambulink entry per printer in `config.js`.
+- **Several printers**: add one MMM-Bambulink entry per printer in `config.js`. Each printer gets one MQTT connection, shared by every screen that shows the mirror.
+- **English and French**: the texts follow the `language` of your `config.js` (other languages fall back to English).
+- **Credentials stay on the Raspberry Pi**: the module helper reads the IP address, Access Code and serial number from `config.js` on the Pi, never from the browser. They can be kept in `config/config.env` (see [Security](#security)).
 - **Neutral design that follows your mirror's theme**: the module uses the MagicMirror² font and text colors (`--font-primary`, `--color-text`, `--color-text-dimmed`, `--color-text-bright`). Every style can be changed in `config/custom.css` with `--bambu-*` CSS variables (see [Styling with custom.css](#styling-with-customcss)).
 - Compact layout: with one AMS the module is about 290 px high at the default sizes.
 - Simple installation inside the standard MagicMirror² module structure.
@@ -43,6 +48,8 @@ You can find them on the printer screen (network / LAN settings and device infor
 ## Development Status
 
 The module is functional and ready to use in a standard MagicMirror² environment.
+
+Version 0.5.0 is a security and maintenance release: credentials are read on the Pi only, texts are translated (English / French), the display is no longer redrawn when nothing visible changes, and MagicMirror² 2.37.0 or later is required. See [CHANGELOG.md](CHANGELOG.md).
 
 Version 0.4.0 replaces the rounded cards of 0.3.x with a neutral, flat design (transparent panels separated by thin lines, no shadows, no gradients, no bold or upper-case text). If you liked the old look, you can rebuild most of it with the CSS variables below, or stay on `v0.3.2`.
 
@@ -82,7 +89,15 @@ npm install --omit=dev
 
 ## Configuration
 
-Add the module to the `modules` array in your `config/config.js` file:
+The Access Code gives access to your printer: keep it out of `config.js` with a MagicMirror² secret. Create (or edit) `~/MagicMirror/config/config.env` and add one line per value:
+
+```bash
+SECRET_BAMBU_ACCESS_CODE=xxxxxxxx
+```
+
+Variables that start with `SECRET_` are replaced on the Raspberry Pi only: the browser (and the `http://<mirror>:8080/config` page) only sees `**SECRET_BAMBU_ACCESS_CODE**`. You can do the same for `ip` and `serial`.
+
+Then add the module to the `modules` array in your `config/config.js` file:
 
 ```javascript
   {
@@ -90,7 +105,7 @@ Add the module to the `modules` array in your `config/config.js` file:
     position: "top_left",
     config: {
       ip: "192.168.1.x",                // Printer IP address
-      accessCode: "xxxxxxxx",           // LAN Access Code
+      accessCode: "${SECRET_BAMBU_ACCESS_CODE}", // LAN Access Code, from config/config.env
       serial: "XXXXXXXX",               // Printer serial number
       updateInterval: 5000,             // Connection status check in ms
       offlineTimeout: 60000,            // No data for this long (ms) => "printer offline"
@@ -117,11 +132,11 @@ cd ~/MagicMirror
 node --run config:check
 ```
 
-(On older MagicMirror² installs: `npm run config:check`.)
+After any change to `config.js` or `config.env`, restart MagicMirror²: the module helper reads them when MagicMirror² starts.
 
 ### Several printers
 
-Add one entry per printer, each with its own `ip`, `accessCode` and `serial`:
+Add one entry per printer, each with its own `ip`, `accessCode` and `serial` (here written in clear for readability; use one `SECRET_…` per printer in `config.env` as shown above):
 
 ```javascript
   {
@@ -149,7 +164,7 @@ Result with this configuration: on the left an H2S with three AMS (AMS 1, AMS 2 
 | `serial` | **Required.** Printer serial number. | string | `""` |
 | `printerModel` | Title displayed at the top of the module. `""` hides it (you can then use the standard MagicMirror² `header` option instead). | string | `"Bambu Lab"` |
 | `mqttPort` | Printer MQTT port. | number | `8883` |
-| `useTLS` | Use MQTT over TLS (required by Bambu printers). | boolean | `true` |
+| `useTLS` | Use MQTT over TLS (required by Bambu printers). The printer certificate is not verified, see [Security](#security). | boolean | `true` |
 | `updateInterval` | How often (ms) the display checks the connection status. Printer data itself is pushed in real time. `0` disables the check. | number | `5000` |
 | `offlineTimeout` | If no data is received for this long (ms), the printer is shown as offline and the module reconnects. | number | `60000` |
 | `pushallInterval` | How often (ms) a full status is requested from the printer ("pushall"). Values below `60000` are raised to `60000` to avoid slowing the printer down. `0` disables it (a full status is still requested at each connection). | number | `300000` |
@@ -245,7 +260,16 @@ After adding the module to `config/config.js`, restart MagicMirror².
 
 Once running, the module will display your Bambu Lab printer information in the selected MagicMirror position, such as `top_left`, using the temperature display mode you configured.
 
-When the module is hidden (for example by a presence sensor or page module), it stops requesting full status updates from the printer and resumes when it is shown again.
+When the module is hidden (for example by a presence sensor or page module), it stops redrawing and stops requesting full status updates from the printer (once every screen has hidden it). It catches up as soon as it is shown again. The MQTT connection stays open, so the temperature graph keeps filling.
+
+## Security
+
+- **Credentials stay on the Pi.** The browser only sends the module configuration as written in `config.js` (with `**SECRET_…**` placeholders). The helper uses it to find the matching entry in `config.js` on the Pi and connects with the IP address, Access Code and serial number of that entry. A configuration that matches no entry is refused, so a device on your network cannot make the helper send your Access Code to another address.
+- **Use `config.env` for the Access Code** (see [Configuration](#configuration)). Written in clear in `config.js`, it is visible on the `http://<mirror>:8080/config` page to every device allowed by `ipWhitelist`.
+- **Keep the mirror local.** Leave `address: "localhost"` if nothing else needs to open the mirror, or limit `ipWhitelist` to your local network. Never expose MagicMirror² directly to the internet, and do not set `cors: "allowAll"` (it lets any allowed device use the mirror as an open web proxy).
+- **The printer certificate is not verified.** Bambu printers use a certificate signed by Bambu's own authority, and the module accepts it without checking it. The connection is encrypted, but a device that pretends to be your printer on your local network could receive the Access Code. `useTLS: false` would send it in clear: keep `useTLS: true`.
+- **If your Access Code was ever published** (in a screenshot, a forum post or a git repository), generate a new one on the printer.
+- **Error details stay in the logs.** The browser only gets a short status (offline, connecting…); addresses and system errors are written in the MagicMirror² logs on the Pi.
 
 ## Update
 
@@ -259,12 +283,17 @@ npm install --omit=dev
 
 Then restart MagicMirror². Tada !
 
+Updating from 0.4.x: version 0.5.0 requires MagicMirror² 2.37.0 or later. Your `config.js` keeps working as it is; moving the Access Code to `config.env` is recommended (see [Configuration](#configuration)).
+
 ## Troubleshooting
 
-- **"Bambu Lab : connexion en cours…" forever / "Bambu Lab : imprimante hors ligne"**: check the IP address, Access Code and serial number, make sure the printer is on the same network as the Raspberry Pi, and that "LAN Only" mode is disabled.
+- **"Bambu Lab: connecting…" forever / "Bambu Lab: printer offline"** (in French: "connexion en cours…" / "imprimante hors ligne"): check the IP address, Access Code and serial number, make sure the printer is on the same network as the Raspberry Pi, and that "LAN Only" mode is disabled. The MagicMirror² logs give the exact error (wrong Access Code, printer unreachable…).
+- **"MMM-Bambulink: printer not found in config.js"**: the helper found no `config.js` entry matching this module. Restart MagicMirror² after editing `config.js` or `config.env`.
+- **The module does not appear at all**: check your MagicMirror² version (2.37.0 or later is required); the logs say "requires MagicMirror² >= 2.37.0" otherwise.
 - **A `custom.css` rule has no effect**: an option written in `config.js` (`display`, `temperatureColors`) always wins over `custom.css`. Remove the option from `config.js`, or change the value there.
 - **The module overlaps another module**: reduce `display.fontSizes`, `display.sectionGap` or `display.graphHeight`, or use `temperatureDisplayMode: "tiles"` (the graph mode is about 85 px higher).
-- Logs are printed by the module helper with the prefix `[MMM-Bambulink] [imprimante …XXXX]` (last 4 characters of the serial number) in the MagicMirror² terminal, or with `pm2 logs` if you run MagicMirror² with pm2.
+- Logs are printed by the module helper with the prefix `[MMM-Bambulink] [imprimante …XXXX]` (last 4 characters of the serial number) in the MagicMirror² terminal, or with `pm2 logs` if you run MagicMirror² with pm2. They follow the MagicMirror² `logLevel` option.
+- Display problems: start MagicMirror² with `node --run start:dev` (from `~/MagicMirror`) and look at the browser console.
 - To keep the logs small, the helper only logs connection state changes. When the printer is off, the same MQTT error is logged once, not at every reconnection attempt.
 
 ## Use Cases
