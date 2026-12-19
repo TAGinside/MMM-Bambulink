@@ -40,8 +40,7 @@ You can find them on the printer screen (network / LAN settings and device infor
 - Automatic highlight of the **active AMS slot** during printing, on any AMS, including when the printer switches filament.
 - **Several printers**: add one MMM-Bambulink entry per printer in `config.js`. Each printer gets one MQTT connection, shared by every screen that shows the mirror.
 - **English and French**: the texts follow the `language` of your `config.js` (other languages fall back to English).
-- **Credentials stay on the Raspberry Pi**: the module helper reads the IP address, Access Code and serial number from `config.js` on the Pi, never from the browser. They can be kept in `config/config.env` (see [Security](#security)).
-- **Neutral design that follows your mirror's theme**: the module uses the MagicMirror² font and text colors (`--font-primary`, `--color-text`, `--color-text-dimmed`, `--color-text-bright`). Every style can be changed in `config/custom.css` with `--bambu-*` CSS variables (see [Styling with custom.css](#styling-with-customcss)).
+- **Credentials stay on the Raspberry Pi**: the module helper reads the IP address, Access Code and serial number from `config.js` on the Pi, never from the browser.- **Neutral design that follows your mirror's theme**: the module uses the MagicMirror² font and text colors (`--font-primary`, `--color-text`, `--color-text-dimmed`, `--color-text-bright`). Every style can be changed in `config/custom.css` with `--bambu-*` CSS variables (see [Styling with custom.css](#styling-with-customcss)).
 - Compact layout: with one AMS the module is about 290 px high at the default sizes.
 - Simple installation inside the standard MagicMirror² module structure.
 
@@ -89,15 +88,7 @@ npm install --omit=dev
 
 ## Configuration
 
-The Access Code gives access to your printer: keep it out of `config.js` with a MagicMirror² secret. Create (or edit) `~/MagicMirror/config/config.env` and add one line per value:
-
-```bash
-SECRET_BAMBU_ACCESS_CODE=xxxxxxxx
-```
-
-Variables that start with `SECRET_` are replaced on the Raspberry Pi only: the browser (and the `http://<mirror>:8080/config` page) only sees `**SECRET_BAMBU_ACCESS_CODE**`. You can do the same for `ip` and `serial`.
-
-Then add the module to the `modules` array in your `config/config.js` file:
+Add the module to the `modules` array in your `config/config.js` file:
 
 ```javascript
   {
@@ -105,7 +96,7 @@ Then add the module to the `modules` array in your `config/config.js` file:
     position: "top_left",
     config: {
       ip: "192.168.1.x",                // Printer IP address
-      accessCode: "${SECRET_BAMBU_ACCESS_CODE}", // LAN Access Code, from config/config.env
+      accessCode: "xxxxxxxx",           // LAN Access Code (printer settings)
       serial: "XXXXXXXX",               // Printer serial number
       updateInterval: 5000,             // Connection status check in ms
       offlineTimeout: 60000,            // No data for this long (ms) => "printer offline"
@@ -132,11 +123,11 @@ cd ~/MagicMirror
 node --run config:check
 ```
 
-After any change to `config.js` or `config.env`, restart MagicMirror²: the module helper reads them when MagicMirror² starts.
+After any change to `config.js`, restart MagicMirror²: the module helper reads it when MagicMirror² starts.
 
 ### Several printers
 
-Add one entry per printer, each with its own `ip`, `accessCode` and `serial` (here written in clear for readability; use one `SECRET_…` per printer in `config.env` as shown above):
+Add one entry per printer, each with its own `ip`, `accessCode` and `serial`:
 
 ```javascript
   {
@@ -264,8 +255,8 @@ When the module is hidden (for example by a presence sensor or page module), it 
 
 ## Security
 
-- **Credentials stay on the Pi.** The browser only sends the module configuration as written in `config.js` (with `**SECRET_…**` placeholders). The helper uses it to find the matching entry in `config.js` on the Pi and connects with the IP address, Access Code and serial number of that entry. A configuration that matches no entry is refused, so a device on your network cannot make the helper send your Access Code to another address.
-- **Use `config.env` for the Access Code** (see [Configuration](#configuration)). Written in clear in `config.js`, it is visible on the `http://<mirror>:8080/config` page to every device allowed by `ipWhitelist`.
+- **Credentials stay on the Pi.** The browser only sends the module configuration as written in `config.js`. The helper uses it to find the matching entry in `config.js` on the Pi and connects with the IP address, Access Code and serial number of that entry. A configuration that matches no entry is refused, so a device on your network cannot make the helper send your Access Code to another address.
+- **The Access Code is readable on the mirror's network.** It is shown on the `http://<mirror>:8080/config` page to every device allowed by `ipWhitelist`.
 - **Keep the mirror local.** Leave `address: "localhost"` if nothing else needs to open the mirror, or limit `ipWhitelist` to your local network. Never expose MagicMirror² directly to the internet, and do not set `cors: "allowAll"` (it lets any allowed device use the mirror as an open web proxy).
 - **The printer certificate is not verified.** Bambu printers use a certificate signed by Bambu's own authority, and the module accepts it without checking it. The connection is encrypted, but a device that pretends to be your printer on your local network could receive the Access Code. `useTLS: false` would send it in clear: keep `useTLS: true`.
 - **If your Access Code was ever published** (in a screenshot, a forum post or a git repository), generate a new one on the printer.
@@ -283,12 +274,12 @@ npm install --omit=dev
 
 Then restart MagicMirror². Tada !
 
-Updating from 0.4.x: version 0.5.0 requires MagicMirror² 2.37.0 or later. Your `config.js` keeps working as it is; moving the Access Code to `config.env` is recommended (see [Configuration](#configuration)).
+Updating from 0.4.x: version 0.5.0 requires MagicMirror² 2.37.0 or later. Your `config.js` keeps working as it is.
 
 ## Troubleshooting
 
 - **"Bambu Lab: connecting…" forever / "Bambu Lab: printer offline"** (in French: "connexion en cours…" / "imprimante hors ligne"): check the IP address, Access Code and serial number, make sure the printer is on the same network as the Raspberry Pi, and that "LAN Only" mode is disabled. The MagicMirror² logs give the exact error (wrong Access Code, printer unreachable…).
-- **"MMM-Bambulink: printer not found in config.js"**: the helper found no `config.js` entry matching this module. Restart MagicMirror² after editing `config.js` or `config.env`.
+- **"MMM-Bambulink: printer not found in config.js"**: the helper found no `config.js` entry matching this module. Restart MagicMirror² after editing `config.js`.
 - **The module does not appear at all**: check your MagicMirror² version (2.37.0 or later is required); the logs say "requires MagicMirror² >= 2.37.0" otherwise.
 - **A `custom.css` rule has no effect**: an option written in `config.js` (`display`, `temperatureColors`) always wins over `custom.css`. Remove the option from `config.js`, or change the value there.
 - **The module overlaps another module**: reduce `display.fontSizes`, `display.sectionGap` or `display.graphHeight`, or use `temperatureDisplayMode: "tiles"` (the graph mode is about 85 px higher).
