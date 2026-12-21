@@ -4,6 +4,8 @@
 
 "use strict";
 
+const crypto = require("node:crypto");
+const { spawn } = require("node:child_process");
 const NodeHelper = require("node_helper");
 const Log = require("logger");
 const mqtt = require("mqtt");
@@ -25,6 +27,19 @@ const MAX_SUBSCRIBERS = 20;
 // Codes envoyés au navigateur à la place du texte brut des erreurs : le détail
 // (adresse, port, message système) reste dans les logs du Pi. Sinon, un appareil
 // du réseau pourrait se servir des messages d'erreur pour sonder le réseau.
+// Caméra (option camera) : vidéo locale RTSPS des imprimantes X1 / H2 / H3
+// (option « LAN Mode Liveview » de l'imprimante), convertie en MJPEG par ffmpeg.
+const CAMERA_DEFAULT_FPS = 15;
+const CAMERA_DEFAULT_WIDTH = 480;
+const CAMERA_MAX_CLIENTS = 4;        // connexions HTTP simultanées par imprimante
+const CAMERA_RETRY_DELAY = 10000;    // nouvel essai après un arrêt inattendu de ffmpeg
+const CAMERA_NO_FRAME_TIMEOUT = 20000; // ffmpeg relancé s'il ne reçoit aucune image
+const CAMERA_MAX_BUFFER = 4 * 1024 * 1024;
+const JPEG_START = Buffer.from([0xff, 0xd8]);
+const JPEG_END = Buffer.from([0xff, 0xd9]);
+// États de l'imprimante pendant lesquels la vidéo est utile.
+const PRINTING_STATES = ["PREPARE", "RUNNING", "PAUSE", "SLICING"];
+
 const REASONS = {
   CONFIG_NOT_FOUND: "CONFIG_NOT_FOUND",
   CONFIG_INCOMPLETE: "CONFIG_INCOMPLETE",
@@ -32,6 +47,7 @@ const REASONS = {
   UNREACHABLE: "UNREACHABLE",
   CLOSED: "CLOSED",
   NO_DATA: "NO_DATA",
+  FFMPEG_MISSING: "FFMPEG_MISSING",
   ERROR: "ERROR"
 };
 
@@ -47,6 +63,20 @@ module.exports = NodeHelper.create({
     // position de son entrée dans config.modules. Tous les écrans qui
     // affichent cette imprimante partagent la même connexion MQTT.
     this.sessions = {};
+
+    // Flux vidéo MJPEG : /MMM-Bambulink/camera/<jeton>. Le jeton est aléatoire
+    // (un par imprimante, jamais le numéro de série) ; le serveur du cœur
+    // n'accepte que les appareils de ipWhitelist.
+    if (this.expressApp) {
+      this.expressApp.get(`/${this.name}/camera/:token`, (req, res) => {
+        try {
+          this.serveCamera(req, res);
+        } catch (e) {
+          this.log("error", "Erreur flux caméra: " + (e && e.stack ? e.stack : e));
+          try { res.status(500).end(); } catch (e2) { /* déjà fermé */ }
+        }
+      });
+    }
     this.log("info", "helper démarré");
   },
 
@@ -101,6 +131,9 @@ module.exports = NodeHelper.create({
       } else if (notification === "BAMBULINK_RESUME") {
         session.suspendedBy.delete(identifier);
         this.updateSuspended(session);
+      } else if (notification === "BAMBULINK_CAMERA") {
+        // Affichage avec l'option camera visible ou masqué (MMM-pages…).
+        this.setCameraViewer(session, identifier, payload.visible === true);
       }
     } catch (e) {
       this.log("error", "Erreur inattendue (" + notification + "): " + (e && e.stack ? e.stack : e));
@@ -158,10 +191,30 @@ module.exports = NodeHelper.create({
       }
       const masked = redacted[i] && this.isOwnModule(redacted[i].module) ? redacted[i].config : undefined;
       if (this.canonical(entry.config) === wanted || (masked !== undefined && this.canonical(masked) === wanted)) {
-        return { key: `printer_${i}`, config: entry.config || {} };
+        // Plusieurs entrées pour la même imprimante (vue complète + vue
+        // condensée) : une seule session, donc une seule connexion MQTT.
+        const config = entry.config || {};
+        const first = this.firstEntryOfPrinter(full, config);
+        return { key: `printer_${first.index}`, config: first.config, entryConfig: config };
       }
     }
     return null;
+  },
+
+  // Première entrée de config.js qui vise la même imprimante (IP, port, numéro de série).
+  firstEntryOfPrinter: function (modules, config) {
+    const id = this.printerIdOf(config);
+    for (let j = 0; j < modules.length; j++) {
+      const other = modules[j];
+      if (other && other.disabled !== true && this.isOwnModule(other.module) && this.printerIdOf(other.config || {}) === id) {
+        return { index: j, config: other.config || {} };
+      }
+    }
+    return { index: -1, config: config };
+  },
+
+  printerIdOf: function (config) {
+    return [String(config.ip || ""), String(Number(config.mqttPort) || 8883), String(config.serial || "")].join("|");
   },
 
   // ---------------------------------------------------------------------------
@@ -199,6 +252,8 @@ module.exports = NodeHelper.create({
     if (previous && previous.key !== entry.key) {
       previous.subscribers.delete(identifier);
       previous.suspendedBy.delete(identifier);
+      delete previous.entryConfigs[identifier];
+      this.setCameraViewer(previous, identifier, false);
       if (previous.subscribers.size === 0) {
         this.closeSession(previous);
         delete this.sessions[previous.key];
@@ -220,8 +275,14 @@ module.exports = NodeHelper.create({
       }
       session.subscribers.add(identifier);
     }
+    // Config propre à cet affichage (options camera…), lue côté serveur.
+    session.entryConfigs[identifier] = entry.entryConfig || config;
     // Un affichage qui (re)demande sa config est visible.
     session.suspendedBy.delete(identifier);
+
+    // Écran ouvert ou rechargé : il reçoit à nouveau l'état de la caméra.
+    session.camera.lastSent = null;
+    this.sendCameraState(session);
 
     if (!session.client) {
       this.connectMqtt(session);
@@ -258,13 +319,34 @@ module.exports = NodeHelper.create({
       // modifiés, l'état complet n'arrive qu'en réponse à un "pushall".
       printCache: {},
       // Dernier statut envoyé, renvoyé tel quel à un écran qui s'ouvre.
-      lastStatus: null
+      lastStatus: null,
+      // Config de chaque affichage (identifiant → entrée de config.js).
+      entryConfigs: {},
+      // Caméra : affichages visibles qui la demandent, processus ffmpeg,
+      // connexions HTTP du flux MJPEG.
+      camera: {
+        token: crypto.randomBytes(16).toString("hex"),
+        viewers: new Set(),
+        proc: null,
+        stopping: false,
+        frameWatchdog: null,
+        lastFrameAt: null,
+        retryTimer: null,
+        clients: new Set(),
+        lastFrame: null,
+        generation: 0,
+        reason: null,
+        lastErrorLogged: null,
+        lastSent: null
+      }
     };
   },
 
   closeSession: function (session) {
     this.stopWatchdog(session);
     this.stopPushallTimer(session);
+    session.camera.viewers.clear();
+    this.stopCamera(session);
     if (session.client) {
       try {
         session.client.end(true);
@@ -564,10 +646,369 @@ module.exports = NodeHelper.create({
         self.mergeDeep(session.printCache, json.print);
         session.lastStatus = self.extractStatus({ print: session.printCache });
         self.sendStatus(session);
+        // Début ou fin d'impression : démarre ou arrête la vidéo.
+        self.updateCamera(session);
       } catch (e) {
         self.log("error", "Erreur traitement message: " + (e && e.stack ? e.stack : e), session);
       }
     });
+  },
+
+  // ---------------------------------------------------------------------------
+  // Caméra : RTSPS de l'imprimante → ffmpeg → MJPEG servi par MagicMirror
+  // ---------------------------------------------------------------------------
+
+  isPrinting: function (status) {
+    return Boolean(status) && PRINTING_STATES.indexOf(String(status.state || "").toUpperCase()) !== -1;
+  },
+
+  // Options de la caméra : celles de la première entrée visible qui la demande.
+  cameraOptions: function (session) {
+    let config = null;
+    session.camera.viewers.forEach(function (id) {
+      if (!config && session.entryConfigs[id]) {
+        config = session.entryConfigs[id];
+      }
+    });
+    config = config || {};
+    const fps = Number(config.cameraFps);
+    const width = Number(config.cameraWidth);
+    return {
+      fps: (isFinite(fps) && fps >= 1) ? Math.min(Math.round(fps), 30) : CAMERA_DEFAULT_FPS,
+      width: (isFinite(width) && width >= 160) ? Math.min(Math.round(width / 2) * 2, 1920) : CAMERA_DEFAULT_WIDTH
+    };
+  },
+
+  // Adresse RTSPS avec identifiants, ou null si « LAN Mode Liveview » est
+  // désactivé (rtsp_url: "disable"). L'imprimante annonce l'adresse ; seul
+  // son port est repris : l'hôte reste l'IP de config.js, pour ne jamais
+  // envoyer le code d'accès à une autre machine.
+  liveviewUrl: function (session) {
+    const ipcam = session.printCache && session.printCache.ipcam;
+    const announced = ipcam && ipcam.rtsp_url;
+    if (typeof announced !== "string" || !/^rtsps?:\/\//i.test(announced)) {
+      return null;
+    }
+    let port = 322;
+    const match = /^rtsps?:\/\/[^/]*:(\d+)\//i.exec(announced);
+    if (match && Number(match[1]) > 0 && Number(match[1]) < 65536) {
+      port = Number(match[1]);
+    }
+    const code = encodeURIComponent(String(session.config.accessCode));
+    return `rtsps://bblp:${code}@${session.config.ip}:${port}/streaming/live/1`;
+  },
+
+  setCameraViewer: function (session, identifier, visible) {
+    const config = session.entryConfigs[identifier];
+    if (visible && config && config.camera === true) {
+      session.camera.viewers.add(identifier);
+    } else {
+      session.camera.viewers.delete(identifier);
+    }
+    this.updateCamera(session);
+  },
+
+  // ffmpeg ne tourne que si un affichage visible demande la caméra, que
+  // l'imprimante imprime et que le flux local est activé.
+  updateCamera: function (session) {
+    const camera = session.camera;
+    const wanted = camera.viewers.size > 0 && this.isPrinting(session.lastStatus) &&
+      this.liveviewUrl(session) !== null && camera.reason !== REASONS.FFMPEG_MISSING;
+    if (wanted && !camera.proc && !camera.retryTimer) {
+      this.startCamera(session);
+    } else if (!wanted) {
+      if (camera.retryTimer) {
+        clearTimeout(camera.retryTimer);
+        camera.retryTimer = null;
+      }
+      if (camera.proc) {
+        this.stopCamera(session);
+      }
+    }
+    this.sendCameraState(session);
+  },
+
+  // Arguments de ffmpeg. 1 i/s : seulement les images clés du flux (une par
+  // seconde sur la H3C), très léger. Plus : décodage complet allégé.
+  cameraArgs: function (url, options) {
+    const args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-rtsp_transport", "tcp", "-timeout", "10000000"];
+    if (options.fps <= 1) {
+      args.push("-skip_frame", "nokey");
+    } else {
+      args.push("-skip_loop_filter", "all", "-flags2", "fast", "-threads", "2");
+    }
+    args.push("-i", url, "-an");
+    const scale = `scale=${options.width}:-2:flags=fast_bilinear`;
+    if (options.fps <= 1) {
+      args.push("-fps_mode", "passthrough", "-vf", scale);
+    } else {
+      args.push("-vf", `fps=${options.fps},${scale}`);
+    }
+    args.push("-c:v", "mjpeg", "-q:v", "6", "-f", "image2pipe", "pipe:1");
+    return args;
+  },
+
+  // Retire le code d'accès d'un message de ffmpeg avant de l'écrire.
+  redactCamera: function (session, text) {
+    let result = String(text || "");
+    const code = String(session.config.accessCode || "");
+    if (code) {
+      result = result.split(code).join("***").split(encodeURIComponent(code)).join("***");
+    }
+    // Les adresses mémoire (« [tls @ 0x55…] ») changent à chaque essai :
+    // retirées, la même erreur n'est écrite qu'une fois.
+    return result.replace(/\/\/[^/@\s]*@/g, "//***@").replace(/ @ 0x[0-9a-f]+\]/gi, "]").slice(0, 300);
+  },
+
+  startCamera: function (session) {
+    const camera = session.camera;
+    const url = this.liveviewUrl(session);
+    if (!url) {
+      return;
+    }
+    const options = this.cameraOptions(session);
+    let proc;
+    try {
+      // L'adresse (avec le code d'accès) passe en argument de ffmpeg : elle
+      // reste sur le Pi et n'est jamais écrite dans les logs.
+      proc = spawn("ffmpeg", this.cameraArgs(url, options), { stdio: ["ignore", "pipe", "pipe"] });
+    } catch (e) {
+      this.cameraFailed(session, e);
+      return;
+    }
+    camera.proc = proc;
+    camera.stopping = false;
+    camera.lastFrame = null;
+    camera.lastFrameAt = Date.now();
+    camera.generation += 1;
+    camera.reason = null;
+
+    const self = this;
+    let buffer = Buffer.alloc(0);
+    let lastError = "";
+
+    // L'imprimante peut accepter la connexion sans envoyer d'image (vu sur la
+    // H3C) : sans image pendant 20 s, ffmpeg est arrêté puis relancé.
+    clearInterval(camera.frameWatchdog);
+    camera.frameWatchdog = setInterval(function () {
+      try {
+        if (camera.proc === proc && Date.now() - camera.lastFrameAt > CAMERA_NO_FRAME_TIMEOUT) {
+          lastError = "aucune image reçue de l'imprimante";
+          proc.kill("SIGKILL");
+        }
+      } catch (e) { /* déjà arrêté */ }
+    }, 5000);
+
+    proc.stdout.on("data", function (chunk) {
+      try {
+        if (camera.proc !== proc) return;
+        buffer = (buffer.length > 0) ? Buffer.concat([buffer, chunk]) : chunk;
+        // Découpe le flux en images JPEG (début FFD8, fin FFD9).
+        let start = buffer.indexOf(JPEG_START);
+        while (start !== -1) {
+          const end = buffer.indexOf(JPEG_END, start + 2);
+          if (end === -1) break;
+          self.broadcastFrame(session, Buffer.from(buffer.subarray(start, end + 2)));
+          buffer = buffer.subarray(end + 2);
+          start = buffer.indexOf(JPEG_START);
+        }
+        if (start === -1 || buffer.length > CAMERA_MAX_BUFFER) {
+          buffer = Buffer.alloc(0);
+        } else if (start > 0) {
+          buffer = buffer.subarray(start);
+        }
+      } catch (e) {
+        self.log("error", "Erreur image caméra: " + e, session);
+      }
+    });
+
+    proc.stderr.on("data", function (chunk) {
+      const lines = String(chunk).trim().split("\n");
+      lastError = lines[lines.length - 1] || lastError;
+    });
+
+    proc.on("error", function (err) {
+      clearInterval(camera.frameWatchdog);
+      if (camera.proc !== proc) return;
+      camera.proc = null;
+      self.cameraFailed(session, err);
+    });
+
+    proc.on("close", function (code) {
+      try {
+        clearInterval(camera.frameWatchdog);
+        if (camera.proc !== proc) return;
+        camera.proc = null;
+        self.endCameraClients(session);
+        if (camera.stopping) {
+          camera.stopping = false;
+          return;
+        }
+        // Arrêt inattendu (imprimante, réseau…) : une ligne par erreur
+        // différente, puis nouvel essai si la vidéo est toujours demandée.
+        const text = self.redactCamera(session, lastError || `code ${code}`);
+        if (text !== camera.lastErrorLogged) {
+          camera.lastErrorLogged = text;
+          self.log("warn", "Caméra : ffmpeg arrêté (" + text + ")", session);
+        }
+        camera.retryTimer = setTimeout(function () {
+          camera.retryTimer = null;
+          try {
+            self.updateCamera(session);
+          } catch (e) {
+            self.log("error", "Erreur caméra: " + e, session);
+          }
+        }, CAMERA_RETRY_DELAY);
+        self.sendCameraState(session);
+      } catch (e) {
+        self.log("error", "Erreur caméra: " + e, session);
+      }
+    });
+  },
+
+  cameraFailed: function (session, err) {
+    const camera = session.camera;
+    if (err && err.code === "ENOENT") {
+      camera.reason = REASONS.FFMPEG_MISSING;
+      if (camera.lastErrorLogged !== REASONS.FFMPEG_MISSING) {
+        camera.lastErrorLogged = REASONS.FFMPEG_MISSING;
+        this.log("warn", "Caméra : ffmpeg est introuvable (sudo apt install ffmpeg)", session);
+      }
+    } else {
+      this.log("warn", "Caméra : ffmpeg impossible à lancer (" + this.redactCamera(session, err && err.message) + ")", session);
+    }
+    this.endCameraClients(session);
+    this.sendCameraState(session);
+  },
+
+  stopCamera: function (session) {
+    const camera = session.camera;
+    if (camera.retryTimer) {
+      clearTimeout(camera.retryTimer);
+      camera.retryTimer = null;
+    }
+    const proc = camera.proc;
+    if (proc) {
+      camera.stopping = true;
+      try {
+        proc.kill("SIGTERM");
+      } catch (e) { /* déjà arrêté */ }
+      // ffmpeg peut rester bloqué sur une lecture réseau : arrêt forcé.
+      const killer = setTimeout(function () {
+        try {
+          if (proc.exitCode === null && proc.signalCode === null) {
+            proc.kill("SIGKILL");
+          }
+        } catch (e) { /* déjà arrêté */ }
+      }, 2000);
+      proc.once("close", function () {
+        clearTimeout(killer);
+      });
+    }
+    camera.lastFrame = null;
+    this.endCameraClients(session);
+  },
+
+  endCameraClients: function (session) {
+    session.camera.clients.forEach(function (client) {
+      try {
+        client.res.end();
+      } catch (e) { /* déjà fermé */ }
+    });
+    session.camera.clients.clear();
+  },
+
+  // Envoie l'état de la caméra aux affichages qui ont l'option camera,
+  // seulement quand il change.
+  sendCameraState: function (session) {
+    const camera = session.camera;
+    const identifiers = Object.keys(session.entryConfigs).filter(function (id) {
+      return session.entryConfigs[id] && session.entryConfigs[id].camera === true && session.subscribers.has(id);
+    });
+    if (identifiers.length === 0) {
+      return;
+    }
+    const state = {
+      url: `${this.name}/camera/${camera.token}`,
+      streaming: Boolean(camera.proc),
+      generation: camera.generation,
+      reason: camera.reason
+    };
+    const key = JSON.stringify(state) + identifiers.join(",");
+    if (key === camera.lastSent) {
+      return;
+    }
+    camera.lastSent = key;
+    this.sendSocketNotification("BAMBULINK_CAMERA_STATE", Object.assign({ identifiers: identifiers }, state));
+  },
+
+  broadcastFrame: function (session, frame) {
+    const camera = session.camera;
+    camera.lastFrame = frame;
+    camera.lastFrameAt = Date.now();
+    const self = this;
+    camera.clients.forEach(function (client) {
+      self.writeFrame(client, frame);
+    });
+  },
+
+  // Un client lent saute des images au lieu de remplir la mémoire du Pi.
+  writeFrame: function (client, frame) {
+    if (client.busy) {
+      return;
+    }
+    try {
+      client.res.write(`--bambuframe\r\nContent-Type: image/jpeg\r\nContent-Length: ${frame.length}\r\n\r\n`);
+      const ok = client.res.write(Buffer.concat([frame, Buffer.from("\r\n")]));
+      if (!ok) {
+        client.busy = true;
+        client.res.once("drain", function () {
+          client.busy = false;
+        });
+      }
+    } catch (e) {
+      client.busy = true;
+    }
+  },
+
+  serveCamera: function (req, res) {
+    const token = String(req.params.token || "");
+    let session = null;
+    const keys = Object.keys(this.sessions);
+    for (let i = 0; i < keys.length; i++) {
+      if (this.sessions[keys[i]].camera.token === token) {
+        session = this.sessions[keys[i]];
+      }
+    }
+    if (!session) {
+      res.status(404).end();
+      return;
+    }
+    const camera = session.camera;
+    if (!camera.proc) {
+      res.status(503).end();
+      return;
+    }
+    if (camera.clients.size >= CAMERA_MAX_CLIENTS) {
+      res.status(429).end();
+      return;
+    }
+    res.writeHead(200, {
+      "Content-Type": "multipart/x-mixed-replace; boundary=bambuframe",
+      "Cache-Control": "no-cache, no-store, must-revalidate",
+      Pragma: "no-cache",
+      Connection: "close"
+    });
+    // En-têtes envoyés tout de suite, même avant la première image.
+    res.flushHeaders();
+    const client = { res: res, busy: false };
+    camera.clients.add(client);
+    req.on("close", function () {
+      camera.clients.delete(client);
+    });
+    if (camera.lastFrame) {
+      this.writeFrame(client, camera.lastFrame);
+    }
   },
 
   // ---------------------------------------------------------------------------
@@ -941,7 +1382,14 @@ module.exports = NodeHelper.create({
       chamber_temp: undefined,
 
       // Réseau
-      wifi_signal: p.wifi_signal
+      wifi_signal: p.wifi_signal,
+
+      // Caméra locale : true si « LAN Mode Liveview » est actif, false s'il
+      // est désactivé, undefined si l'imprimante n'en parle pas (P1, A1…).
+      // L'adresse elle-même n'est jamais envoyée au navigateur.
+      camera_available: (p.ipcam && typeof p.ipcam.rtsp_url === "string")
+        ? /^rtsps?:\/\//i.test(p.ipcam.rtsp_url)
+        : undefined
     };
 
     if (p.ams) {

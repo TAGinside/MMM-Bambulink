@@ -2,6 +2,19 @@
 
 All notable changes to MMM-Bambulink are listed here.
 
+## [0.7.0] - 2026-12-21
+
+### Added
+
+- Camera: live video of the print (`camera: true`), only while the printer prints and only while a screen shows it. The helper reads the local RTSPS stream of the printer (X1 / H2 / H3 series with LAN Mode Liveview turned on) with `ffmpeg` and serves it as MJPEG on the mirror, at a random address. New options `cameraFps` (default `15`; `1` = key frames only, very light) and `cameraWidth` (default `480`).
+- Compact view (`view: "compact"`): title, camera, progress, AMS / dryer line, toolhead in use (or nozzle), bed and chamber. For example on the second page of MMM-pages, with the full module on the first page.
+- Several `config.js` entries for the same printer (same IP, port and serial number) now share one MQTT connection.
+
+### Changed
+
+- Toolheads panel (H3C): while the AMS dryer dries, a small red heat icon shows in front of "Dryer"; the text keeps its normal color (`--bambu-dryer-active-color` now colors the icon).
+- Toolheads panel (H3C): the "·D" marks on the dryer toolheads are removed ("Dryer (T6-T8)" already names them).
+
 ## [0.6.3] - 2026-12-21
 
 ### Changed

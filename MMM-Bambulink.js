@@ -40,6 +40,9 @@ const COLOR_CSS_OPTIONS = [
   ["chamber", "--bambu-chamber-color"]
 ];
 
+// États pendant lesquels la vidéo de la caméra est affichée (même liste que le helper).
+const PRINTING_STATES = ["PREPARE", "RUNNING", "PAUSE", "SLICING"];
+
 // Clés de traduction de l'état de l'imprimante (gcode_state).
 const STATE_KEYS = ["IDLE", "INIT", "PREPARE", "SLICING", "RUNNING", "PAUSE", "FINISH", "FAILED", "OFFLINE", "UNKNOWN"];
 
@@ -77,6 +80,17 @@ Module.register("MMM-Bambulink", {
     // "auto" = affiché dès que l'imprimante annonce plus d'une tête,
     // "on" = toujours affiché, "off" = jamais (bloc AMS classique).
     headsDisplay: "auto",
+
+    // "full" = module complet ; "compact" = titre, vidéo, progression,
+    // ligne AMS / Séchoir, tête utilisée, Lit et Chambre (2e page de MMM-pages…).
+    view: "full",
+    // Vidéo de la caméra pendant l'impression (X1 / H2 / H3 avec « LAN Mode
+    // Liveview » activé ; ffmpeg doit être installé sur le Pi).
+    camera: false,
+    // Images par seconde : 1 = images clés seulement (très léger), jusqu'à 30.
+    cameraFps: 15,
+    // Largeur de l'image en px (vue condensée : largeur du module).
+    cameraWidth: 480,
 
     // Configuration UX/UI uniquement. Une option écrite dans config.js
     // l'emporte sur custom.css ; sinon custom.css peut la changer avec la
@@ -167,6 +181,13 @@ Module.register("MMM-Bambulink", {
       config: this.data.config
     });
 
+    // Caméra : état envoyé par le helper, image MJPEG gardée d'un dessin à
+    // l'autre (sinon chaque mise à jour relancerait la connexion au flux).
+    this.cameraState = null;
+    this.cameraImg = null;
+    this.cameraVisibleSent = null;
+    this.sendCameraVisibility(true);
+
     this.statusTimer = null;
     this.startStatusTimer();
   },
@@ -235,6 +256,11 @@ Module.register("MMM-Bambulink", {
       }
     });
 
+    const cameraWidth = this.numberOption(raw.cameraWidth, null, 160);
+    if (cameraWidth !== null) {
+      styles.push(["--bambu-camera-width", `${cameraWidth}px`]);
+    }
+
     return styles;
   },
 
@@ -261,12 +287,16 @@ Module.register("MMM-Bambulink", {
   suspend: function () {
     this.stopStatusTimer();
     this.sendSocketNotification("BAMBULINK_SUSPEND", { identifier: this.identifier });
+    // Page masquée : la vidéo s'arrête (ffmpeg aussi, côté helper).
+    this.sendCameraVisibility(false);
+    this.syncCameraSource();
   },
 
   // Module réaffiché : relance des timers et demande d'un état complet.
   resume: function () {
     this.sendSocketNotification("BAMBULINK_RESUME", { identifier: this.identifier });
     this.sendSocketNotification("BAMBULINK_REQUEST_STATUS", { identifier: this.identifier });
+    this.sendCameraVisibility(true);
     this.startStatusTimer();
     if (this.pendingRedraw) {
       this.pendingRedraw = false;
@@ -438,12 +468,8 @@ Module.register("MMM-Bambulink", {
       colorBox.style.backgroundColor = color;
     }
     header.appendChild(colorBox);
-    const name = this.createText("div", "bambu-ams-slot-name bambu-label", this.translate("HEAD_LABEL", { number: head.number }));
-    // Tête dont la bobine est dans le séchoir de l'AMS : petit repère « · S ».
-    if (head.dryer_zone !== null && head.dryer_zone !== undefined) {
-      name.appendChild(this.createText("span", "bambu-head-dryer-mark", `·${this.translate("DRYER_MARK")}`));
-    }
-    header.appendChild(name);
+    // Les têtes du séchoir sont nommées sur la ligne « Séchoir (T6-T8) ».
+    header.appendChild(this.createText("div", "bambu-ams-slot-name bambu-label", this.translate("HEAD_LABEL", { number: head.number })));
 
     // Température sur la ligne du n° de tête : la tuile garde la hauteur
     // d'un emplacement AMS (2 lignes).
@@ -489,27 +515,57 @@ Module.register("MMM-Bambulink", {
     return parts.join("  ·  ");
   },
 
+  // Petit logo de chauffe (trois ondes), à gauche de « Séchoir » pendant un
+  // séchage. SVG dessiné ici : ni Font Awesome ni internet.
+  createDryerIcon: function () {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("class", "bambu-dryer-icon");
+    svg.setAttribute("viewBox", "0 0 12 12");
+    svg.setAttribute("aria-hidden", "true");
+    [2.5, 6, 9.5].forEach(function (x) {
+      const path = document.createElementNS(ns, "path");
+      path.setAttribute("d", `M${x} 11c-1.4-1.4 1.4-2.8 0-4.2S${x + 1.4} 4 ${x} 2.6`);
+      svg.appendChild(path);
+    });
+    return svg;
+  },
+
   // Groupe « mot en blanc + valeurs » (ex. « AMS 31.2 °C · 37 % »),
-  // ou null s'il n'y a aucune valeur.
-  createClimateGroup: function (className, label, values) {
+  // ou null s'il n'y a aucune valeur. withHeatIcon : logo de chauffe devant.
+  createClimateGroup: function (className, label, values, withHeatIcon) {
     if (!values) {
       return null;
     }
     const group = document.createElement("div");
     group.className = `bambu-ams-meta ${className}`;
+    if (withHeatIcon) {
+      group.appendChild(this.createDryerIcon());
+    }
     group.appendChild(this.createText("span", "bambu-heads-ams-label", label));
     group.appendChild(document.createTextNode(`  ${values}`));
     return group;
   },
 
-  // Bloc « Têtes » : remplace le bloc AMS (chaque tête a sa bobine).
-  // Ligne 1 : « AMS 31.2 °C · 37 % » à gauche (zone normale de l'AMS, ou
-  // tout l'AMS s'il n'a pas de zones) et, pour un AMS avec séchoir (H3C),
-  // « Séchoir (T6-T8) 29.9 °C · 40 % » à droite, en rouge pendant un séchage.
-  // Puis un filet, le titre « Têtes » et les tuiles.
-  createHeadsPanel: function (status) {
-    const panel = document.createElement("div");
-    panel.className = "bambu-ams-line bambu-heads-line bambu-panel";
+  // Ligne « AMS 31.2 °C · 37 % » à gauche (zone normale de l'AMS, ou tout
+  // l'AMS s'il n'a pas de zones) et, pour un AMS avec séchoir (H3C),
+  // « Séchoir (T6-T8) 29.9 °C · 40 % » à droite, avec un logo de chauffe
+  // rouge pendant un séchage. Imprimante à une tête : un groupe par AMS.
+  // Retourne null s'il n'y a aucune valeur.
+  createClimateLine: function (status, useHeads) {
+    const climateLine = document.createElement("div");
+    climateLine.className = "bambu-ams-head bambu-heads-climate-line";
+    const units = Array.isArray(status.ams_units) ? status.ams_units : [];
+
+    if (!useHeads) {
+      units.forEach((u) => {
+        const group = this.createClimateGroup("bambu-heads-ams", (units.length > 1) ? u.label : "AMS", this.formatAmsClimate(u.humidity, u.temp));
+        if (group) {
+          climateLine.appendChild(group);
+        }
+      });
+      return (climateLine.childNodes.length > 0) ? climateLine : null;
+    }
 
     const unit = (Array.isArray(status.ams_units) && status.ams_units.length > 0) ? status.ams_units[0] : null;
     const zones = (unit && Array.isArray(unit.zones)) ? unit.zones : [];
@@ -526,8 +582,6 @@ Module.register("MMM-Bambulink", {
       climate = this.formatAmsClimate(unit.humidity, unit.temp);
     }
 
-    const climateLine = document.createElement("div");
-    climateLine.className = "bambu-ams-head bambu-heads-climate-line";
     const amsGroup = this.createClimateGroup("bambu-heads-ams", "AMS", climate);
     if (amsGroup) {
       climateLine.appendChild(amsGroup);
@@ -537,12 +591,22 @@ Module.register("MMM-Bambulink", {
       const numbers = status.heads.filter((h) => h.dryer_zone === zone.id).map((h) => this.translate("HEAD_LABEL", { number: h.number }));
       const label = this.translate("DRYER") + (numbers.length > 0 ? ` (${numbers.join("-")})` : "");
       const group = this.createClimateGroup(zone.drying ? "bambu-heads-dryer is-drying" : "bambu-heads-dryer",
-        label, this.formatAmsClimate(zone.humidity, zone.temp));
+        label, this.formatAmsClimate(zone.humidity, zone.temp), Boolean(zone.drying));
       if (group) {
         climateLine.appendChild(group);
       }
     });
-    const hasClimate = climateLine.childNodes.length > 0;
+    return (climateLine.childNodes.length > 0) ? climateLine : null;
+  },
+
+  // Bloc « Têtes » : remplace le bloc AMS (chaque tête a sa bobine).
+  // Ligne AMS / Séchoir, puis un filet, le titre « Têtes » et les tuiles.
+  createHeadsPanel: function (status) {
+    const panel = document.createElement("div");
+    panel.className = "bambu-ams-line bambu-heads-line bambu-panel";
+
+    const climateLine = this.createClimateLine(status, true);
+    const hasClimate = climateLine !== null;
     if (hasClimate) {
       panel.appendChild(climateLine);
     }
@@ -946,6 +1010,10 @@ Module.register("MMM-Bambulink", {
     }
 
     const s = this.printerStatus;
+    if (this.isCompactView()) {
+      return this.getCompactDom(wrapper, s);
+    }
+
     const container = document.createElement("div");
     container.className = "bambu-container";
 
@@ -963,6 +1031,12 @@ Module.register("MMM-Bambulink", {
       summaryCard.appendChild(this.createText("div", "bambu-summary-title", this.config.printerModel));
     }
 
+    // Vidéo pendant l'impression (option camera), sous le titre.
+    const cameraBlock = this.createCameraBlock(s);
+    if (cameraBlock) {
+      summaryCard.appendChild(cameraBlock);
+    }
+
     const layerValue = (s.layer_num !== undefined && s.total_layer_num !== undefined)
       ? `${s.layer_num}/${s.total_layer_num}`
       : "N/A";
@@ -972,9 +1046,6 @@ Module.register("MMM-Bambulink", {
     if (!speedValue) {
       speedValue = (this.toNumberOrNull(s.speed_mag) !== null) ? `${s.speed_mag} %` : "N/A";
     }
-
-    const progressRaw = this.toNumberOrNull(s.progress);
-    const progressNumber = (progressRaw !== null) ? Math.max(0, Math.min(100, progressRaw)) : 0;
 
     const row1 = document.createElement("div");
     row1.className = "bambu-summary-grid bambu-summary-row-1";
@@ -988,17 +1059,7 @@ Module.register("MMM-Bambulink", {
     row2.appendChild(this.createSummaryCell(this.translate("LABEL_SPEED"), speedValue));
     row2.appendChild(this.createSummaryCell(this.translate("LABEL_WIFI"), s.wifi_signal || "N/A"));
 
-    const row3 = document.createElement("div");
-    row3.className = "bambu-summary-progress-block";
-    row3.appendChild(this.createText("div", "bambu-summary-progress-big", (progressRaw !== null) ? `${Math.round(progressNumber)} %` : "N/A"));
-
-    const progressBar = document.createElement("div");
-    progressBar.className = "bambu-progress-bar";
-    const progressBarFill = document.createElement("div");
-    progressBarFill.className = "bambu-progress-bar-fill";
-    progressBarFill.style.width = `${progressNumber}%`;
-    progressBar.appendChild(progressBarFill);
-    row3.appendChild(progressBar);
+    const row3 = this.createProgressBlock(s);
 
     summaryCard.appendChild(row1);
     summaryCard.appendChild(row2);
@@ -1106,6 +1167,168 @@ Module.register("MMM-Bambulink", {
     return wrapper;
   },
 
+  isCompactView: function () {
+    return String(this.config.view || "full").toLowerCase() === "compact";
+  },
+
+  isPrinting: function (status) {
+    return Boolean(status) && PRINTING_STATES.indexOf(String(status.state || "").toUpperCase()) !== -1;
+  },
+
+  // Gros pourcentage et barre de progression
+  createProgressBlock: function (s) {
+    const progressRaw = this.toNumberOrNull(s.progress);
+    const progressNumber = (progressRaw !== null) ? Math.max(0, Math.min(100, progressRaw)) : 0;
+    const block = document.createElement("div");
+    block.className = "bambu-summary-progress-block";
+    block.appendChild(this.createText("div", "bambu-summary-progress-big", (progressRaw !== null) ? `${Math.round(progressNumber)} %` : "N/A"));
+    const progressBar = document.createElement("div");
+    progressBar.className = "bambu-progress-bar";
+    const progressBarFill = document.createElement("div");
+    progressBarFill.className = "bambu-progress-bar-fill";
+    progressBarFill.style.width = `${progressNumber}%`;
+    progressBar.appendChild(progressBarFill);
+    block.appendChild(progressBar);
+    return block;
+  },
+
+  // ---------------------------------------------------------------------------
+  // Caméra
+  // ---------------------------------------------------------------------------
+
+  // Dit au helper si cet affichage montre la caméra (visible) ou non :
+  // ffmpeg ne tourne que pour un affichage visible, pendant l'impression.
+  sendCameraVisibility: function (visible) {
+    if (this.config.camera !== true || this.cameraVisibleSent === visible) {
+      return;
+    }
+    this.cameraVisibleSent = visible;
+    this.sendSocketNotification("BAMBULINK_CAMERA", { identifier: this.identifier, visible: visible });
+  },
+
+  getCameraImage: function () {
+    if (!this.cameraImg) {
+      this.cameraImg = document.createElement("img");
+      this.cameraImg.className = "bambu-camera-img";
+      this.cameraImg.alt = "";
+    }
+    return this.cameraImg;
+  },
+
+  // Branche ou coupe le flux MJPEG de l'image. Une nouvelle « génération »
+  // (ffmpeg relancé) force une nouvelle connexion.
+  syncCameraSource: function () {
+    const img = this.cameraImg;
+    if (!img) {
+      return;
+    }
+    const state = this.cameraState;
+    // cameraVisibleSent suit suspend() / resume() (this.hidden change plus tard).
+    const wanted = this.config.camera === true && this.cameraVisibleSent === true && this.isPrinting(this.printerStatus) &&
+      state && state.streaming && !state.reason;
+    const src = wanted ? `${state.url}?g=${state.generation}` : null;
+    if (src && img.getAttribute("src") !== src) {
+      img.setAttribute("src", src);
+    } else if (!src && img.hasAttribute("src")) {
+      img.removeAttribute("src");
+    }
+  },
+
+  // Bloc vidéo (option camera, seulement pendant l'impression), ou un
+  // message court si la vidéo locale est impossible. null sinon.
+  createCameraBlock: function (s) {
+    if (this.config.camera !== true || !this.isPrinting(s)) {
+      return null;
+    }
+    const block = document.createElement("div");
+    block.className = "bambu-camera";
+    let message = null;
+    if (s.camera_available !== true) {
+      message = this.translate("CAMERA_UNAVAILABLE");
+    } else if (this.cameraState && this.cameraState.reason === "FFMPEG_MISSING") {
+      message = this.translate("CAMERA_FFMPEG_MISSING");
+    }
+    if (message) {
+      block.classList.add("is-message");
+      block.appendChild(this.createText("div", "bambu-camera-message", message));
+      return block;
+    }
+    block.appendChild(this.getCameraImage());
+    this.syncCameraSource();
+    return block;
+  },
+
+  // Tuile de la tête utilisée (couleur et type du filament), ou Buse sur
+  // une imprimante à une tête.
+  createActiveHeadCard: function (s) {
+    const reading = this.getNozzleReading(s);
+    const heads = Array.isArray(s.heads) ? s.heads : [];
+    const head = this.useHeadsDisplay(s) ? heads.find(function (h) { return h.active; }) : null;
+    if (!head) {
+      return this.createTemperatureCard(this.translate("NOZZLE"), "nozzle", reading.temp, reading.target);
+    }
+    const filament = head.filament || null;
+    let label = this.translate("HEAD_LABEL", { number: head.number });
+    if (filament && filament.type) {
+      label += ` · ${filament.type}`;
+    }
+    const card = this.createTemperatureCard(label, "nozzle", reading.temp, reading.target);
+    card.classList.add("is-head");
+    const color = filament ? this.normalizeTrayColor(filament.color) : null;
+    const swatch = card.querySelector(".bambu-swatch");
+    if (swatch && color) {
+      swatch.style.backgroundColor = color;
+    }
+    return card;
+  },
+
+  // Vue condensée : titre, vidéo (ou état hors impression), progression,
+  // ligne AMS / Séchoir, puis tête utilisée, Lit et Chambre.
+  getCompactDom: function (wrapper, s) {
+    wrapper.classList.add("is-compact");
+    if (this.config.camera === true) {
+      wrapper.classList.add("is-camera");
+    }
+    const container = document.createElement("div");
+    container.className = "bambu-container";
+
+    const summaryCard = document.createElement("div");
+    summaryCard.className = "bambu-summary-card bambu-panel";
+    if (this.config.printerModel) {
+      summaryCard.appendChild(this.createText("div", "bambu-summary-title", this.config.printerModel));
+    }
+    const cameraBlock = this.createCameraBlock(s);
+    if (cameraBlock) {
+      summaryCard.appendChild(cameraBlock);
+    } else {
+      // Hors impression : l'état à la place de la vidéo.
+      summaryCard.appendChild(this.createSummaryCell(this.translate("LABEL_STATE"), this.stateLabel(s.state)));
+    }
+    summaryCard.appendChild(this.createProgressBlock(s));
+    container.appendChild(summaryCard);
+
+    const useHeads = this.useHeadsDisplay(s);
+    const climateLine = this.createClimateLine(s, useHeads);
+    if (climateLine) {
+      const climatePanel = document.createElement("div");
+      climatePanel.className = "bambu-ams-line bambu-panel bambu-compact-climate";
+      climatePanel.appendChild(climateLine);
+      container.appendChild(climatePanel);
+    }
+
+    const temperatureSection = document.createElement("div");
+    temperatureSection.className = "bambu-temperature-section bambu-panel";
+    temperatureSection.appendChild(this.createActiveHeadCard(s));
+    temperatureSection.appendChild(this.createTemperatureCard(this.translate("BED"), "bed", s.bed_temp, s.bed_target));
+    if (this.toNumberOrNull(s.chamber_temp) !== null) {
+      temperatureSection.appendChild(this.createTemperatureCard(this.translate("CHAMBER"), "chamber", s.chamber_temp, null));
+    }
+    container.appendChild(temperatureSection);
+
+    wrapper.appendChild(container);
+    return wrapper;
+  },
+
   // Empreinte de ce que le module affiche : nombres arrondis comme à l'écran
   // (températures au degré, progression au pour cent).
   computeRenderKey: function (status) {
@@ -1160,6 +1383,23 @@ Module.register("MMM-Bambulink", {
           this.pendingRedraw = true;
         } else {
           // Pas d'animation : un fondu à chaque message ferait clignoter le module.
+          this.updateDom();
+        }
+      }
+    } else if (notification === "BAMBULINK_CAMERA_STATE") {
+      const previous = this.cameraState;
+      this.cameraState = {
+        url: String(payload.url || ""),
+        streaming: payload.streaming === true,
+        generation: Number(payload.generation) || 0,
+        reason: payload.reason || null
+      };
+      this.syncCameraSource();
+      // Redessin seulement si un message change (ffmpeg absent).
+      if (!previous || previous.reason !== this.cameraState.reason) {
+        if (this.hidden) {
+          this.pendingRedraw = true;
+        } else if (this.loaded) {
           this.updateDom();
         }
       }

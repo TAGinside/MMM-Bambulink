@@ -13,6 +13,7 @@ MMM-Bambulink connects to your printer over the local network using Bambu Lab's 
 
 - **MagicMirror² 2.37.0 or later** (check with `grep '"version"' ~/MagicMirror/package.json`). On an older version the module is not loaded and the MagicMirror² logs say so. Stay on `v0.4.2` if you cannot update yet.
 - Node.js: the version required by your MagicMirror² (see its release notes).
+- **Optional, for the camera** (`camera: true`): `ffmpeg` on the Pi (`sudo apt install ffmpeg`) and a printer with a local live view (X1, H2, H3 series) with **LAN Mode Liveview** turned on in the printer network settings ("LAN Only" mode is not needed).
 
 To use this module, you need the following information:
 
@@ -38,7 +39,8 @@ You can find them on the printer screen (network / LAN settings and device infor
   - filament color and loaded filament type for each slot,
   - slots named like in Bambu Studio (A1–A4, B1–B4…, HT1).
 - Automatic highlight of the **active AMS slot** during printing, on any AMS, including when the printer switches filament.
-- **Printers with several toolheads** (tested on an H3C with 9 toolheads): a **Toolheads** panel replaces the AMS panel. Each tile shows the toolhead number, the color, type and remaining amount of its filament, and its temperature. The mounted toolhead is highlighted and shows its target temperature while it heats ("150°/220°"). The top line of the panel shows the AMS temperature and humidity and, for an AMS with a filament dryer zone (H3C), the dryer temperature and humidity on the right ("Dryer (T6-T8)", with the toolheads fed from the dryer), in red while it dries (`--bambu-dryer-active-color`). A thin line then separates the "Toolheads" title and tiles. The toolheads fed from the dryer are marked with "·D" ("T6·D"). In this mode the nozzle tile is hidden, the bed and chamber tiles move below the Toolheads panel, and the graph keeps a single nozzle line that follows the mounted toolhead, with the bed and chamber lines. Single-toolhead printers (H2S, P1, X1, A1…) keep the AMS panel exactly as before (`headsDisplay`).
+- **Printers with several toolheads** (tested on an H3C with 9 toolheads): a **Toolheads** panel replaces the AMS panel. Each tile shows the toolhead number, the color, type and remaining amount of its filament, and its temperature. The mounted toolhead is highlighted and shows its target temperature while it heats ("150°/220°"). The top line of the panel shows the AMS temperature and humidity and, for an AMS with a filament dryer zone (H3C), the dryer temperature and humidity on the right ("Dryer (T6-T8)", with the toolheads fed from the dryer), with a small red heat icon in front of "Dryer" while it dries (`--bambu-dryer-active-color`). A thin line then separates the "Toolheads" title and tiles. In this mode the nozzle tile is hidden, the bed and chamber tiles move below the Toolheads panel, and the graph keeps a single nozzle line that follows the mounted toolhead, with the bed and chamber lines. Single-toolhead printers (H2S, P1, X1, A1…) keep the AMS panel exactly as before (`headsDisplay`).
+- **Camera and compact view** (`camera`, `view`): live video of the print (X1 / H2 / H3 printers with LAN Mode Liveview), shown only while the printer prints. The compact view keeps the title, the video, the progress, the AMS / dryer line, the toolhead in use, the bed and the chamber: for example on the second page of [MMM-pages](https://github.com/edward-shen/MMM-pages), with the full module on the first page.
 - **Several printers**: add one MMM-Bambulink entry per printer in `config.js`. Each printer gets one MQTT connection, shared by every screen that shows the mirror.
 - **English and French**: the texts follow the `language` of your `config.js` (other languages fall back to English).
 - **Credentials stay on the Raspberry Pi**: the module helper reads the IP address, Access Code and serial number from `config.js` on the Pi, never from the browser.
@@ -49,6 +51,8 @@ You can find them on the printer screen (network / LAN settings and device infor
 ## Development Status
 
 The module is functional and ready to use in a standard MagicMirror² environment.
+
+Version 0.7.0 adds the camera (live video of the print, with `ffmpeg` on the Pi) and a compact view. See [CHANGELOG.md](CHANGELOG.md).
 
 Version 0.6.0 adds support for printers with several toolheads (Bambu Lab H3C): a Toolheads panel with the temperature of every toolhead, and a graph nozzle line that follows the mounted toolhead. Nothing changes for single-toolhead printers. See [CHANGELOG.md](CHANGELOG.md).
 
@@ -150,6 +154,27 @@ Result with this configuration: on the left an H2S with three AMS (AMS 1, AMS 2 
 
 ![Two printers, several AMS including an AMS HT](thumbnails/demo-multi-printers.png)
 
+### Camera and compact view (MMM-pages)
+
+Two entries for the same printer share one MQTT connection. Here the full module is on page 0 and the compact view with the camera on page 1 of [MMM-pages](https://github.com/edward-shen/MMM-pages) (remove `MMM-Bambulink` from the `fixed` list of MMM-pages):
+
+```javascript
+  {
+    module: "MMM-Bambulink",
+    position: "top_left",
+    classes: "page0",
+    config: { ip: "192.168.1.10", accessCode: "xxxxxxxx", serial: "XXXXXXXX", printerModel: "H3C" }
+  },
+  {
+    module: "MMM-Bambulink",
+    position: "top_left",
+    classes: "page1",
+    config: { ip: "192.168.1.10", accessCode: "xxxxxxxx", serial: "XXXXXXXX", printerModel: "H3C", view: "compact", camera: true }
+  },
+```
+
+The helper starts `ffmpeg` only while the printer prints **and** a screen shows the camera; it stops it when the page is hidden. The first image takes about 3 seconds. On a Raspberry Pi 3B+, 15 frames per second at 480 px use about 1.6 of its 4 cores; `cameraFps: 1` uses about 0.3 core (one key frame per second, nearly live).
+
 ### Options
 
 | Option | Description | Type | Default |
@@ -164,6 +189,10 @@ Result with this configuration: on the left an H2S with three AMS (AMS 1, AMS 2 
 | `offlineTimeout` | If no data is received for this long (ms), the printer is shown as offline and the module reconnects. | number | `60000` |
 | `pushallInterval` | How often (ms) a full status is requested from the printer ("pushall"). Values below `60000` are raised to `60000` to avoid slowing the printer down. `0` disables it (a full status is still requested at each connection). | number | `300000` |
 | `temperatureDisplayMode` | `"tiles"` (nozzle / bed / chamber tiles) or `"graph"` (temperature graph). | string | `"tiles"` |
+| `view` | `"full"`: complete module. `"compact"`: title, camera, progress, AMS / dryer line, toolhead in use (or nozzle), bed and chamber. | string | `"full"` |
+| `camera` | Live video of the print, shown only while the printer prints (X1 / H2 / H3 printers with LAN Mode Liveview turned on; needs `ffmpeg` on the Pi). See [Security](#security). | boolean | `false` |
+| `cameraFps` | Frames per second of the video, `1` to `30`. `1` decodes only the key frames (about 0.3 core on a Pi 3B+); higher values decode the whole stream. | number | `15` |
+| `cameraWidth` | Width of the video in px (`160` to `1920`). In the compact view, the module takes this width. | number | `480` |
 | `headsDisplay` | Toolheads panel for printers with several toolheads (H3C…), in place of the AMS panel. `"auto"`: shown when the printer reports more than one toolhead. `"on"`: always shown. `"off"`: never shown (AMS panel, nozzle tile and `nozzle_temper` as before). When the panel is shown, the nozzle tile is hidden and the graph nozzle line follows the mounted toolhead. | string | `"auto"` |
 | `display.scale` | Global zoom of the module. | number | `1` |
 | `display.width` | Module width in pixels. | number | `320` |
@@ -225,7 +254,8 @@ Priority order: option in `config.js` > `custom.css` > module CSS.
 | `--bambu-progress-track` | Progress bar background | `rgba(255, 255, 255, 0.15)` |
 | `--bambu-progress-height` | Progress bar height | `4px` |
 | `--bambu-active-color` | Frame of the active AMS slot and of the mounted toolhead | `var(--color-text-bright)` |
-| `--bambu-dryer-active-color` | Dryer values in the Toolheads panel while the AMS dryer is drying (H3C) | `#ff4d4f` |
+| `--bambu-dryer-active-color` | Heat icon in front of "Dryer" while the AMS dryer is drying (H3C) | `#ff4d4f` |
+| `--bambu-camera-width` | Module width in the compact view with the camera (`cameraWidth` in `config.js` wins) | `480px` |
 | `--bambu-swatch-size` | Size of the color squares | `10px` |
 | `--bambu-nozzle-color` | Nozzle color (= `temperatureColors.nozzle`) | `#ff4d4f` |
 | `--bambu-bed-color` | Bed color (= `temperatureColors.bed`) | `#ff9f1a` |
@@ -266,6 +296,7 @@ When the module is hidden (for example by a presence sensor or page module), it 
 - **Keep the mirror local.** Leave `address: "localhost"` if nothing else needs to open the mirror, or limit `ipWhitelist` to your local network. Never expose MagicMirror² directly to the internet, and do not set `cors: "allowAll"` (it lets any allowed device use the mirror as an open web proxy).
 - **The printer certificate is not verified.** Bambu printers use a certificate signed by Bambu's own authority, and the module accepts it without checking it. The connection is encrypted, but a device that pretends to be your printer on your local network could receive the Access Code. `useTLS: false` would send it in clear: keep `useTLS: true`.
 - **If your Access Code was ever published** (in a screenshot, a forum post or a git repository), generate a new one on the printer.
+- **Camera stream.** With `camera: true`, the helper serves the video at `/MMM-Bambulink/camera/<random token>` on the mirror, to the devices allowed by `ipWhitelist` only. The printer address and Access Code stay on the Pi (they are passed to `ffmpeg` and never logged); the video is always read from the `ip` of `config.js`.
 - **Error details stay in the logs.** The browser only gets a short status (offline, connecting…); addresses and system errors are written in the MagicMirror² logs on the Pi.
 
 ## Update
@@ -291,6 +322,9 @@ Updating from 0.4.x: version 0.5.0 requires MagicMirror² 2.37.0 or later. Your 
 - **The module overlaps another module**: reduce `display.fontSizes`, `display.sectionGap` or `display.graphHeight`, or use `temperatureDisplayMode: "tiles"` (the graph mode is about 85 px higher).
 - Logs are printed by the module helper with the prefix `[MMM-Bambulink] [imprimante …XXXX]` (last 4 characters of the serial number) in the MagicMirror² terminal, or with `pm2 logs` if you run MagicMirror² with pm2. They follow the MagicMirror² `logLevel` option.
 - Display problems: start MagicMirror² with `node --run start:dev` (from `~/MagicMirror`) and look at the browser console.
+- **"Camera: turn on LAN Mode Liveview on the printer"**: the printer does not offer a local video stream. Turn on LAN Mode Liveview in its network settings (X1 / H2 / H3 series). P1 and A1 printers are not supported.
+- **"Camera: ffmpeg is not installed on the Pi"**: run `sudo apt install ffmpeg`, then restart MagicMirror².
+- **The mirror is slow while the camera is shown**: set `cameraFps: 1`, or a smaller `cameraWidth`.
 - To keep the logs small, the helper only logs connection state changes. When the printer is off, the same MQTT error is logged once, not at every reconnection attempt.
 
 ## Use Cases

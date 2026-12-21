@@ -11,7 +11,6 @@
 	"HEADS": "Têtes",
 	"HEAD_LABEL": "T{number}",
 	"DRYER": "Séchoir",
-	"DRYER_MARK": "S",
 	"EMPTY": "Vide",
 	"NO_DATA": "Aucune donnée",
 	"CONNECTING": "Bambu Lab : connexion en cours…",
@@ -35,5 +34,7 @@
 	"SPEED_SILENT": "Silencieux",
 	"SPEED_STANDARD": "Standard",
 	"SPEED_SPORT": "Sport",
-	"SPEED_LUDICROUS": "Insensé"
+	"SPEED_LUDICROUS": "Insensé",
+	"CAMERA_UNAVAILABLE": "Caméra : activez « LAN Mode Liveview » sur l'imprimante",
+	"CAMERA_FFMPEG_MISSING": "Caméra : ffmpeg n'est pas installé sur le Pi"
 }
