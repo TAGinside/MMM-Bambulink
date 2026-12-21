@@ -263,10 +263,13 @@
   color: var(--bambu-text-bright, var(--color-text-bright));
 }
 
-/* Ligne « Séchoir » sous le titre (zone séchoir de l'AMS, H3C) : petite,
-   collée au titre ; en blanc pendant un séchage. */
+/* Ligne « Séchoir » (zone séchoir de l'AMS, H3C) : à droite, sous les
+   valeurs « AMS » ; un peu d'espace avant les tuiles des têtes ; en blanc
+   pendant un séchage. */
 .mmm-bambulink .bambu-heads-dryer-line {
+  justify-content: flex-end;
   margin-top: calc(var(--bambu-gap, 8px) / -2);
+  margin-bottom: calc(var(--bambu-gap, 8px) / 2);
 }
 
 .mmm-bambulink .bambu-heads-dryer-line .bambu-ams-title {

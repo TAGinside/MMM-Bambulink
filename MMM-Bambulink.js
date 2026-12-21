@@ -511,7 +511,8 @@ Module.register("MMM-Bambulink", {
   // Bloc « Têtes » : remplace le bloc AMS (chaque tête a sa bobine).
   // Ligne 1 : « Têtes … AMS 37 % · 31.2 °C » (zone normale de l'AMS, ou
   // tout l'AMS s'il n'a pas de zones).
-  // Ligne 2, une par zone séchoir (H3C) : « Séchoir (T6, T8) … 40 % · 30.9 °C »,
+  // Ligne 2, une par zone séchoir (H3C), à droite sous « AMS » :
+  // « Séchoir (T6, T8)  40 % · 30.9 °C »,
   // ou pendant un séchage « Séchage (T6, T8) … 55 °C · 11 h 59 min ».
   createHeadsPanel: function (status) {
     const panel = document.createElement("div");

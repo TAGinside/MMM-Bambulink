@@ -2,6 +2,12 @@
 
 All notable changes to MMM-Bambulink are listed here.
 
+## [0.6.2] - 2026-12-21
+
+### Changed
+
+- Toolheads panel (H3C): the dryer line is now right-aligned, under the AMS humidity and temperature, with a little more space before the toolhead tiles.
+
 ## [0.6.1] - 2026-12-21
 
 ### Fixed
