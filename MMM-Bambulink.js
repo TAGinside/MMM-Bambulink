@@ -476,44 +476,37 @@ Module.register("MMM-Bambulink", {
     return value !== undefined && value !== null && value !== "";
   },
 
-  // "40 % · 30.9 °C" à partir d'une humidité et d'une température (texte).
+  // "31.2 °C · 37 %" : température puis humidité (texte), pour la ligne
+  // AMS / Séchoir du bloc « Têtes ».
   formatAmsClimate: function (humidity, temp) {
     const parts = [];
-    if (this.hasValue(humidity)) {
-      parts.push(`${humidity} %`);
-    }
     if (this.hasValue(temp)) {
       parts.push(`${temp} °C`);
+    }
+    if (this.hasValue(humidity)) {
+      parts.push(`${humidity} %`);
     }
     return parts.join("  ·  ");
   },
 
-  // Ligne de titre : libellé à gauche, valeurs à droite précédées d'un mot
-  // en blanc (« AMS »). Renvoie null s'il n'y a aucune valeur.
-  createAmsHeadLine: function (className, title, label, values) {
+  // Groupe « mot en blanc + valeurs » (ex. « AMS 31.2 °C · 37 % »),
+  // ou null s'il n'y a aucune valeur.
+  createClimateGroup: function (className, label, values) {
     if (!values) {
       return null;
     }
-    const line = document.createElement("div");
-    line.className = `bambu-ams-head ${className}`;
-    line.appendChild(this.createText("div", "bambu-ams-title", title));
-    const meta = document.createElement("div");
-    meta.className = "bambu-ams-meta";
-    if (label) {
-      meta.appendChild(this.createText("span", "bambu-heads-ams-label", label));
-      meta.appendChild(document.createTextNode("  "));
-    }
-    meta.appendChild(document.createTextNode(values));
-    line.appendChild(meta);
-    return line;
+    const group = document.createElement("div");
+    group.className = `bambu-ams-meta ${className}`;
+    group.appendChild(this.createText("span", "bambu-heads-ams-label", label));
+    group.appendChild(document.createTextNode(`  ${values}`));
+    return group;
   },
 
   // Bloc « Têtes » : remplace le bloc AMS (chaque tête a sa bobine).
-  // Ligne 1 : « Têtes … AMS 37 % · 31.2 °C » (zone normale de l'AMS, ou
-  // tout l'AMS s'il n'a pas de zones).
-  // Ligne 2, une par zone séchoir (H3C), à droite sous « AMS » :
-  // « Séchoir (T6, T8)  40 % · 30.9 °C »,
-  // ou pendant un séchage « Séchage (T6, T8) … 55 °C · 11 h 59 min ».
+  // Ligne 1 : « AMS 31.2 °C · 37 % » à gauche (zone normale de l'AMS, ou
+  // tout l'AMS s'il n'a pas de zones) et, pour un AMS avec séchoir (H3C),
+  // « Séchoir 29.9 °C · 40 % » à droite, en rouge pendant un séchage.
+  // Puis un filet, le titre « Têtes » et les tuiles.
   createHeadsPanel: function (status) {
     const panel = document.createElement("div");
     panel.className = "bambu-ams-line bambu-heads-line bambu-panel";
@@ -521,10 +514,11 @@ Module.register("MMM-Bambulink", {
     const unit = (Array.isArray(status.ams_units) && status.ams_units.length > 0) ? status.ams_units[0] : null;
     const zones = (unit && Array.isArray(unit.zones)) ? unit.zones : [];
     const normalZones = zones.filter(function (z) { return !z.dryer; });
-    const dryerZones = zones.filter(function (z) { return z.dryer; });
+    // Zones séchoir : seulement si l'AMS a aussi une zone normale.
+    const dryerZones = (normalZones.length > 0) ? zones.filter(function (z) { return z.dryer; }) : [];
 
     let climate = "";
-    if (normalZones.length > 0 && dryerZones.length > 0) {
+    if (dryerZones.length > 0) {
       const humidity = normalZones.map((z) => z.humidity).filter((v) => this.hasValue(v)).join(" / ");
       const temp = normalZones.map((z) => z.temp).filter((v) => this.hasValue(v)).join(" / ");
       climate = this.formatAmsClimate(humidity, temp);
@@ -532,38 +526,29 @@ Module.register("MMM-Bambulink", {
       climate = this.formatAmsClimate(unit.humidity, unit.temp);
     }
 
-    const titleLine = this.createAmsHeadLine("bambu-heads-title-line", this.translate("HEADS"), "AMS", climate);
-    if (titleLine) {
-      panel.appendChild(titleLine);
-    } else {
-      // Pas de mesure de l'AMS : le titre seul.
-      const line = document.createElement("div");
-      line.className = "bambu-ams-head bambu-heads-title-line";
-      line.appendChild(this.createText("div", "bambu-ams-title", this.translate("HEADS")));
-      panel.appendChild(line);
+    const climateLine = document.createElement("div");
+    climateLine.className = "bambu-ams-head bambu-heads-climate-line";
+    const amsGroup = this.createClimateGroup("bambu-heads-ams", "AMS", climate);
+    if (amsGroup) {
+      climateLine.appendChild(amsGroup);
+    }
+    dryerZones.forEach((zone) => {
+      const group = this.createClimateGroup(zone.drying ? "bambu-heads-dryer is-drying" : "bambu-heads-dryer",
+        this.translate("DRYER"), this.formatAmsClimate(zone.humidity, zone.temp));
+      if (group) {
+        climateLine.appendChild(group);
+      }
+    });
+    const hasClimate = climateLine.childNodes.length > 0;
+    if (hasClimate) {
+      panel.appendChild(climateLine);
     }
 
-    // Zones séchoir : seulement si l'AMS a aussi une zone normale (sinon les
-    // valeurs sont déjà sur la ligne de titre).
-    if (normalZones.length > 0) {
-      dryerZones.forEach((zone) => {
-        const numbers = status.heads.filter((h) => h.dryer_zone === zone.id).map((h) => this.translate("HEAD_LABEL", { number: h.number }));
-        const which = numbers.length > 0 ? ` (${numbers.join(", ")})` : "";
-        let line;
-        if (zone.drying) {
-          const values = [`${Math.round(zone.drying.temperature)} °C`];
-          if (zone.drying.remaining !== null && zone.drying.remaining !== undefined) {
-            values.push(this.formatRemainingMinutes(zone.drying.remaining));
-          }
-          line = this.createAmsHeadLine("bambu-heads-dryer-line is-drying", this.translate("DRYING") + which, null, values.join("  ·  "));
-        } else {
-          line = this.createAmsHeadLine("bambu-heads-dryer-line", this.translate("DRYER") + which, null, this.formatAmsClimate(zone.humidity, zone.temp));
-        }
-        if (line) {
-          panel.appendChild(line);
-        }
-      });
-    }
+    // Filet puis titre « Têtes »
+    const titleLine = document.createElement("div");
+    titleLine.className = "bambu-ams-head bambu-heads-title-line" + (hasClimate ? " is-separated" : "");
+    titleLine.appendChild(this.createText("div", "bambu-ams-title", this.translate("HEADS")));
+    panel.appendChild(titleLine);
 
     // 2, 3 ou 4 colonnes : 9 têtes => 3 × 3.
     const count = status.heads.length;

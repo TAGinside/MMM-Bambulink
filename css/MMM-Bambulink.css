@@ -263,23 +263,17 @@
   color: var(--bambu-text-bright, var(--color-text-bright));
 }
 
-/* Ligne « Séchoir » (zone séchoir de l'AMS, H3C) : à droite, sous les
-   valeurs « AMS » ; un peu d'espace avant les tuiles des têtes ; en blanc
-   pendant un séchage. */
-.mmm-bambulink .bambu-heads-dryer-line {
-  justify-content: flex-end;
-  margin-top: calc(var(--bambu-gap, 8px) / -2);
-  margin-bottom: calc(var(--bambu-gap, 8px) / 2);
+/* Ligne « AMS … Séchoir … » en haut du bloc Têtes (H3C) ; la partie
+   Séchoir passe en rouge pendant un séchage (--bambu-dryer-active-color). */
+.mmm-bambulink .bambu-heads-dryer.is-drying,
+.mmm-bambulink .bambu-heads-dryer.is-drying .bambu-heads-ams-label {
+  color: var(--bambu-dryer-active-color, #ff4d4f);
 }
 
-.mmm-bambulink .bambu-heads-dryer-line .bambu-ams-title {
-  font-size: var(--bambu-label-size, 13px);
-  color: var(--bambu-text-dimmed, var(--color-text-dimmed));
-}
-
-.mmm-bambulink .bambu-heads-dryer-line.is-drying .bambu-ams-title,
-.mmm-bambulink .bambu-heads-dryer-line.is-drying .bambu-ams-meta {
-  color: var(--bambu-text-bright, var(--color-text-bright));
+/* Filet entre la ligne AMS / Séchoir et le titre « Têtes » */
+.mmm-bambulink .bambu-heads-title-line.is-separated {
+  padding-top: var(--bambu-gap, 8px);
+  border-top: 1px solid var(--bambu-line-color, rgba(255, 255, 255, 0.15));
 }
 
 /* Tuile de tête étroite (~100 px) : le n° de tête n'est jamais coupé,

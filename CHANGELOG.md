@@ -6,7 +6,7 @@ All notable changes to MMM-Bambulink are listed here.
 
 ### Changed
 
-- Toolheads panel (H3C): the dryer line is now right-aligned, under the AMS humidity and temperature, with a little more space before the toolhead tiles.
+- Toolheads panel (H3C): new header. One line shows "AMS" temperature and humidity on the left and "Dryer" temperature and humidity on the right; the dryer part turns red while it dries (new CSS variable `--bambu-dryer-active-color`, default `#ff4d4f`). A thin line then separates the "Toolheads" title and the tiles. The dryer no longer shows the drying target and remaining time, and the toolhead list after "Dryer" is removed (the "·D" marks on the tiles stay).
 
 ## [0.6.1] - 2026-12-21
 

@@ -38,7 +38,7 @@ You can find them on the printer screen (network / LAN settings and device infor
   - filament color and loaded filament type for each slot,
   - slots named like in Bambu Studio (A1–A4, B1–B4…, HT1).
 - Automatic highlight of the **active AMS slot** during printing, on any AMS, including when the printer switches filament.
-- **Printers with several toolheads** (tested on an H3C with 9 toolheads): a **Toolheads** panel replaces the AMS panel. Each tile shows the toolhead number, the color, type and remaining amount of its filament, and its temperature. The mounted toolhead is highlighted and shows its target temperature while it heats ("150°/220°"). The panel title shows the AMS humidity and temperature. An AMS with a filament dryer zone (H3C) gets a second line for the dryer, under the AMS values: its humidity and temperature, or the drying temperature and remaining time while it dries; the toolheads fed from the dryer are marked with "·D" ("T6·D"). In this mode the nozzle tile is hidden, the bed and chamber tiles move below the Toolheads panel, and the graph keeps a single nozzle line that follows the mounted toolhead, with the bed and chamber lines. Single-toolhead printers (H2S, P1, X1, A1…) keep the AMS panel exactly as before (`headsDisplay`).
+- **Printers with several toolheads** (tested on an H3C with 9 toolheads): a **Toolheads** panel replaces the AMS panel. Each tile shows the toolhead number, the color, type and remaining amount of its filament, and its temperature. The mounted toolhead is highlighted and shows its target temperature while it heats ("150°/220°"). The top line of the panel shows the AMS temperature and humidity and, for an AMS with a filament dryer zone (H3C), the dryer temperature and humidity on the right, in red while it dries (`--bambu-dryer-active-color`). A thin line then separates the "Toolheads" title and tiles. The toolheads fed from the dryer are marked with "·D" ("T6·D"). In this mode the nozzle tile is hidden, the bed and chamber tiles move below the Toolheads panel, and the graph keeps a single nozzle line that follows the mounted toolhead, with the bed and chamber lines. Single-toolhead printers (H2S, P1, X1, A1…) keep the AMS panel exactly as before (`headsDisplay`).
 - **Several printers**: add one MMM-Bambulink entry per printer in `config.js`. Each printer gets one MQTT connection, shared by every screen that shows the mirror.
 - **English and French**: the texts follow the `language` of your `config.js` (other languages fall back to English).
 - **Credentials stay on the Raspberry Pi**: the module helper reads the IP address, Access Code and serial number from `config.js` on the Pi, never from the browser.
@@ -224,7 +224,8 @@ Priority order: option in `config.js` > `custom.css` > module CSS.
 | `--bambu-progress-color` | Progress bar | `var(--color-text-bright)` |
 | `--bambu-progress-track` | Progress bar background | `rgba(255, 255, 255, 0.15)` |
 | `--bambu-progress-height` | Progress bar height | `4px` |
-| `--bambu-active-color` | Frame of the active AMS slot | `var(--color-text-bright)` |
+| `--bambu-active-color` | Frame of the active AMS slot and of the mounted toolhead | `var(--color-text-bright)` |
+| `--bambu-dryer-active-color` | Dryer values in the Toolheads panel while the AMS dryer is drying (H3C) | `#ff4d4f` |
 | `--bambu-swatch-size` | Size of the color squares | `10px` |
 | `--bambu-nozzle-color` | Nozzle color (= `temperatureColors.nozzle`) | `#ff4d4f` |
 | `--bambu-bed-color` | Bed color (= `temperatureColors.bed`) | `#ff9f1a` |
