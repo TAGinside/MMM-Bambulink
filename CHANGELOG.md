@@ -2,6 +2,12 @@
 
 All notable changes to MMM-Bambulink are listed here.
 
+## [0.6.3] - 2026-12-21
+
+### Changed
+
+- Toolheads panel (H3C): the dryer label lists the toolheads fed from the dryer, for example "Dryer (T6-T8)".
+
 ## [0.6.2] - 2026-12-21
 
 ### Changed

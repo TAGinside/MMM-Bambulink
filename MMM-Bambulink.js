@@ -505,7 +505,7 @@ Module.register("MMM-Bambulink", {
   // Bloc « Têtes » : remplace le bloc AMS (chaque tête a sa bobine).
   // Ligne 1 : « AMS 31.2 °C · 37 % » à gauche (zone normale de l'AMS, ou
   // tout l'AMS s'il n'a pas de zones) et, pour un AMS avec séchoir (H3C),
-  // « Séchoir 29.9 °C · 40 % » à droite, en rouge pendant un séchage.
+  // « Séchoir (T6-T8) 29.9 °C · 40 % » à droite, en rouge pendant un séchage.
   // Puis un filet, le titre « Têtes » et les tuiles.
   createHeadsPanel: function (status) {
     const panel = document.createElement("div");
@@ -533,8 +533,11 @@ Module.register("MMM-Bambulink", {
       climateLine.appendChild(amsGroup);
     }
     dryerZones.forEach((zone) => {
+      // « Séchoir (T6-T8) » : rappelle les têtes dont la bobine est dans le séchoir.
+      const numbers = status.heads.filter((h) => h.dryer_zone === zone.id).map((h) => this.translate("HEAD_LABEL", { number: h.number }));
+      const label = this.translate("DRYER") + (numbers.length > 0 ? ` (${numbers.join("-")})` : "");
       const group = this.createClimateGroup(zone.drying ? "bambu-heads-dryer is-drying" : "bambu-heads-dryer",
-        this.translate("DRYER"), this.formatAmsClimate(zone.humidity, zone.temp));
+        label, this.formatAmsClimate(zone.humidity, zone.temp));
       if (group) {
         climateLine.appendChild(group);
       }
