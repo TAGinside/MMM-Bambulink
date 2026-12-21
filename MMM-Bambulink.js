@@ -73,6 +73,11 @@ Module.register("MMM-Bambulink", {
     // "graph" = affiche uniquement le graphique
     temperatureDisplayMode: "tiles",
 
+    // Bloc « Têtes » des imprimantes à plusieurs têtes (H3C…) :
+    // "auto" = affiché dès que l'imprimante annonce plus d'une tête,
+    // "on" = toujours affiché, "off" = jamais (bloc AMS classique).
+    headsDisplay: "auto",
+
     // Configuration UX/UI uniquement. Une option écrite dans config.js
     // l'emporte sur custom.css ; sinon custom.css peut la changer avec la
     // variable --bambu-… correspondante (voir README).
@@ -385,6 +390,116 @@ Module.register("MMM-Bambulink", {
     return slotCard;
   },
 
+  // Le bloc « Têtes » remplace-t-il le bloc AMS ? (option headsDisplay)
+  // "auto" : seulement si l'imprimante annonce plus d'une tête, ce qui laisse
+  // les imprimantes à une tête (H2S, P1, X1, A1…) exactement comme avant.
+  useHeadsDisplay: function (status) {
+    const heads = (status && Array.isArray(status.heads)) ? status.heads : [];
+    const mode = String(this.config.headsDisplay || "auto").toLowerCase();
+    if (mode === "off") {
+      return false;
+    }
+    if (mode === "on") {
+      return heads.length > 0;
+    }
+    return heads.length > 1;
+  },
+
+  // Buse affichée (tuile et graphe) : la tête montée en mode « Têtes »,
+  // sinon nozzle_temper comme avant. Sur la H3C, nozzle_temper ne suit pas
+  // toujours la tête montée (vu pendant un changement de filament).
+  getNozzleReading: function (status) {
+    if (this.useHeadsDisplay(status) && status.active_head) {
+      return {
+        label: this.translate("NOZZLE_N", { number: status.active_head.number }),
+        temp: status.active_head.temp,
+        target: status.active_head.target
+      };
+    }
+    return { label: this.translate("NOZZLE"), temp: status.nozzle_temp, target: status.nozzle_target };
+  },
+
+  // Tuile d'une tête : couleur et n° de tête, filament (type · reste),
+  // température (avec la consigne sur la tête montée quand elle chauffe).
+  createHeadTile: function (head) {
+    const tile = document.createElement("div");
+    tile.className = "bambu-ams-slot bambu-head";
+    if (head.active) {
+      tile.classList.add("is-active");
+    }
+    const filament = head.filament || null;
+    if (!filament) {
+      tile.classList.add("is-empty");
+    }
+
+    const header = document.createElement("div");
+    header.className = "bambu-ams-slot-header";
+    const colorBox = document.createElement("span");
+    colorBox.className = "bambu-ams-slot-color";
+    const color = filament ? this.normalizeTrayColor(filament.color) : null;
+    if (color) {
+      colorBox.style.backgroundColor = color;
+    }
+    header.appendChild(colorBox);
+    header.appendChild(this.createText("div", "bambu-ams-slot-name bambu-label", this.translate("HEAD_LABEL", { number: head.number })));
+
+    // Température sur la ligne du n° de tête : la tuile garde la hauteur
+    // d'un emplacement AMS (2 lignes).
+    const temp = document.createElement("div");
+    temp.className = "bambu-head-temp";
+    temp.appendChild(this.createText("span", "bambu-head-temp-value", this.formatTemp(head.temp)));
+    const target = this.toNumberOrNull(head.target);
+    if (head.active && target !== null && target > 0) {
+      temp.appendChild(this.createText("span", "bambu-temp-target", ` / ${this.formatTemp(target)}`));
+    }
+    header.appendChild(temp);
+    tile.appendChild(header);
+
+    let filamentText = this.translate("EMPTY");
+    if (filament) {
+      filamentText = filament.type || "—";
+      if (this.toNumberOrNull(filament.remain) !== null) {
+        filamentText += ` · ${Math.round(filament.remain)} %`;
+      }
+    }
+    tile.appendChild(this.createText("div", "bambu-ams-slot-type bambu-value", filamentText));
+    return tile;
+  },
+
+  // Bloc « Têtes » : remplace le bloc AMS (chaque tête a sa bobine).
+  // Le titre garde l'humidité et la température du premier AMS.
+  createHeadsPanel: function (status) {
+    const panel = document.createElement("div");
+    panel.className = "bambu-ams-line bambu-heads-line bambu-panel";
+
+    const head = document.createElement("div");
+    head.className = "bambu-ams-head";
+    head.appendChild(this.createText("div", "bambu-ams-title", this.translate("HEADS")));
+    const unit = (Array.isArray(status.ams_units) && status.ams_units.length > 0) ? status.ams_units[0] : null;
+    const meta = [];
+    if (unit && unit.humidity !== undefined && unit.humidity !== null && unit.humidity !== "") {
+      meta.push(`${unit.humidity} %`);
+    }
+    if (unit && unit.temp !== undefined && unit.temp !== null && unit.temp !== "") {
+      meta.push(`${unit.temp} °C`);
+    }
+    if (meta.length > 0) {
+      head.appendChild(this.createText("div", "bambu-ams-meta", meta.join("  ·  ")));
+    }
+    panel.appendChild(head);
+
+    // 2, 3 ou 4 colonnes : 9 têtes => 3 × 3.
+    const count = status.heads.length;
+    const columns = (count <= 4) ? count : ((count % 3 === 0) ? 3 : 4);
+    const grid = document.createElement("div");
+    grid.className = `bambu-ams-slots-grid bambu-heads-grid is-cols-${columns}`;
+    status.heads.forEach((h) => {
+      grid.appendChild(this.createHeadTile(h));
+    });
+    panel.appendChild(grid);
+    return panel;
+  },
+
   // Normalise le mode d'affichage des températures
   getTemperatureDisplayMode: function () {
     const mode = String(this.config.temperatureDisplayMode || "tiles").toLowerCase();
@@ -452,7 +567,7 @@ Module.register("MMM-Bambulink", {
   addTemperatureSnapshot: function (status) {
     const now = Date.now();
 
-    const nozzleValue = this.toNumberOrNull(status.nozzle_temp);
+    const nozzleValue = this.toNumberOrNull(this.getNozzleReading(status).temp);
     const bedValue = this.toNumberOrNull(status.bed_temp);
     const chamberValue = this.toNumberOrNull(status.chamber_temp);
 
@@ -826,6 +941,8 @@ Module.register("MMM-Bambulink", {
     container.appendChild(summaryCard);
 
     const hasChamber = this.toNumberOrNull(s.chamber_temp) !== null;
+    const useHeads = this.useHeadsDisplay(s);
+    const nozzle = this.getNozzleReading(s);
 
     // =========================
     // Températures : un seul mode à la fois
@@ -834,7 +951,7 @@ Module.register("MMM-Bambulink", {
       const temperatureSection = document.createElement("div");
       temperatureSection.className = "bambu-temperature-section bambu-panel";
 
-      temperatureSection.appendChild(this.createTemperatureCard(this.translate("NOZZLE"), "nozzle", s.nozzle_temp, s.nozzle_target));
+      temperatureSection.appendChild(this.createTemperatureCard(nozzle.label, "nozzle", nozzle.temp, nozzle.target));
       temperatureSection.appendChild(this.createTemperatureCard(this.translate("BED"), "bed", s.bed_temp, s.bed_target));
       if (hasChamber) {
         temperatureSection.appendChild(this.createTemperatureCard(this.translate("CHAMBER"), "chamber", s.chamber_temp, null));
@@ -843,8 +960,13 @@ Module.register("MMM-Bambulink", {
       container.appendChild(temperatureSection);
     }
 
+    // Plusieurs têtes : bloc « Têtes » à la place des blocs AMS
+    if (useHeads) {
+      container.appendChild(this.createHeadsPanel(s));
+    }
+
     // AMS : un bloc par AMS connecté (AMS 1, AMS 2…, AMS HT)
-    const amsUnits = Array.isArray(s.ams_units) ? s.ams_units : [];
+    const amsUnits = (!useHeads && Array.isArray(s.ams_units)) ? s.ams_units : [];
     amsUnits.forEach((unit) => {
       const amsPanel = document.createElement("div");
       amsPanel.className = "bambu-ams-line bambu-panel";
@@ -891,7 +1013,7 @@ Module.register("MMM-Bambulink", {
       if (display.graphShowLegend !== false) {
         const legend = document.createElement("div");
         legend.className = "bambu-graph-legend";
-        legend.appendChild(this.createLegendItem(this.translate("NOZZLE"), "nozzle"));
+        legend.appendChild(this.createLegendItem(nozzle.label, "nozzle"));
         legend.appendChild(this.createLegendItem(this.translate("BED"), "bed"));
         if (hasChamber) {
           legend.appendChild(this.createLegendItem(this.translate("CHAMBER"), "chamber"));

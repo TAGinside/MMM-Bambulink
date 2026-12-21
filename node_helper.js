@@ -695,6 +695,8 @@ module.exports = NodeHelper.create({
           // null = emplacement vide (le texte affiché est traduit côté navigateur)
           tray_type: self.isFilled(tray.tray_type) ? tray.tray_type : null,
           tray_color: self.isFilled(tray.tray_color) ? tray.tray_color : null,
+          // Reste de filament en % (-1 ou absent = inconnu)
+          remain: self.percentOrNull(tray.remain),
           active: (trayNow !== null && globalId === trayNow)
         };
       });
@@ -702,13 +704,132 @@ module.exports = NodeHelper.create({
       return {
         id: amsId,
         label: self.amsLabel(amsId),
-        humidity: self.isFilled(ams.humidity_raw) ? ams.humidity_raw : undefined,
-        temp: self.isFilled(ams.temp) ? ams.temp : undefined,
+        humidity: self.isFilled(ams.humidity_raw) ? ams.humidity_raw : self.joinZoneValues(ams.zone_info, "humidity_raw"),
+        temp: self.isFilled(ams.temp) ? ams.temp : self.joinZoneValues(ams.zone_info, "temp"),
         slots: slots
       };
     });
 
     return { units: units, trayNow: trayNow };
+  },
+
+  // Pourcentage entre 0 et 100, sinon null.
+  percentOrNull: function (value) {
+    if (!this.isFilled(value)) {
+      return null;
+    }
+    const n = Number(value);
+    return (isFinite(n) && n >= 0 && n <= 100) ? n : null;
+  },
+
+  // AMS à zones (H3C) : humidité et température par zone, sans valeur
+  // globale. On les joint ("38 / 35") ; undefined s'il n'y en a pas.
+  joinZoneValues: function (zones, key) {
+    if (!Array.isArray(zones)) {
+      return undefined;
+    }
+    const self = this;
+    const values = zones.filter(function (zone) {
+      return zone && self.isFilled(zone[key]);
+    }).map(function (zone) {
+      return String(zone[key]);
+    });
+    return values.length > 0 ? values.join(" / ") : undefined;
+  },
+
+  // ---------------------------------------------------------------------------
+  // Têtes d'impression (imprimantes à plusieurs têtes : H3C, H2D…)
+  // ---------------------------------------------------------------------------
+
+  // Température d'une tête dans device.nozzle.info / device.extruder.info :
+  // au-delà de 65535, les 16 bits bas donnent la température actuelle et les
+  // 16 bits hauts la consigne ; sinon la valeur est la température actuelle.
+  decodeHeadTemp: function (value) {
+    const n = Number(value);
+    if (!this.isFilled(value) || !isFinite(n) || n < 0) {
+      return { temp: null, target: null };
+    }
+    if (n > 0xFFFF) {
+      return { temp: n & 0xFFFF, target: Math.floor(n / 0x10000) & 0xFFFF };
+    }
+    return { temp: n, target: null };
+  },
+
+  // Couleur Bambu "RRGGBBAA" sans couleur réelle ("00000000") => null.
+  headColor: function (color) {
+    if (!this.isFilled(color) || /^0+$/.test(String(color))) {
+      return null;
+    }
+    return String(color);
+  },
+
+  // Liste des têtes avec leur température et leur filament.
+  // - Position : addr_id (0 = tête 1). La tête montée porte l'id de
+  //   l'extrudeur ; les têtes rangées (H3C) portent les id 16 et plus.
+  // - Extrudeur courant : bits 4 à 7 de device.extruder.state.
+  // - Filament : "snow" = n° AMS × 256 + n° d'emplacement ; si l'emplacement
+  //   est introuvable, on garde la couleur écrite sur la tête (color_m).
+  extractHeads: function (p, amsUnits) {
+    const self = this;
+    const device = (p && this.isPlainObject(p.device)) ? p.device : {};
+    const nozzle = this.isPlainObject(device.nozzle) ? device.nozzle : {};
+    const info = Array.isArray(nozzle.info) ? nozzle.info.filter(function (n) { return self.isPlainObject(n); }) : [];
+    if (info.length === 0) {
+      return { heads: [], active: null };
+    }
+
+    const extruder = this.isPlainObject(device.extruder) ? device.extruder : {};
+    const state = Number(extruder.state);
+    const currentId = isFinite(state) ? (Math.floor(state / 16) & 0xF) : 0;
+
+    const findSlot = function (snow) {
+      const n = Number(snow);
+      if (!self.isFilled(snow) || !isFinite(n) || n < 0 || n > 0xFFFF) {
+        return null;
+      }
+      const amsId = Math.floor(n / 256);
+      const trayId = n % 256;
+      const unit = amsUnits.find(function (u) { return u.id === amsId; });
+      return unit ? (unit.slots.find(function (s) { return s.id === trayId; }) || null) : null;
+    };
+
+    const heads = info.map(function (head, index) {
+      const position = (self.isFilled(head.addr_id) && isFinite(Number(head.addr_id))) ? Number(head.addr_id) : index;
+      const temps = self.decodeHeadTemp(head.temp);
+      const slot = findSlot(head.snow);
+      let filament = null;
+      if (slot && slot.tray_type) {
+        filament = { type: slot.tray_type, color: slot.tray_color, remain: slot.remain };
+      } else if (self.headColor(head.color_m)) {
+        // Filament connu par la tête seulement : couleur sans type.
+        filament = { type: null, color: self.headColor(head.color_m), remain: null };
+      }
+      return {
+        number: position + 1,
+        mounted: Number(head.id) === currentId,
+        temp: temps.temp,
+        target: temps.target,
+        filament: filament
+      };
+    }).sort(function (a, b) { return a.number - b.number; });
+
+    let active = heads.find(function (h) { return h.mounted; }) || null;
+    // Consigne de la tête montée : device.extruder.info la donne aussi.
+    if (active && active.target === null && Array.isArray(extruder.info)) {
+      const ext = extruder.info.find(function (e) { return self.isPlainObject(e) && Number(e.id) === currentId; });
+      if (ext) {
+        const temps = self.decodeHeadTemp(ext.temp);
+        if (temps.target !== null) {
+          active.target = temps.target;
+        }
+      }
+    }
+    heads.forEach(function (h) {
+      h.active = (h === active);
+      delete h.mounted;
+    });
+
+    return { heads: heads, active: active ? { number: active.number, temp: active.temp, target: active.target } : null };
   },
 
   // Mappe le JSON Bambu vers un objet simple pour le front.
@@ -748,6 +869,10 @@ module.exports = NodeHelper.create({
       ams_tray_type: undefined,
       ams_tray_color: undefined,
 
+      // Têtes d'impression (une seule sur la H2S, 9 sur la H3C) et tête montée
+      heads: [],
+      active_head: null,
+
       // Température chambre
       chamber_temp: undefined,
 
@@ -771,6 +896,10 @@ module.exports = NodeHelper.create({
         });
       }
     }
+
+    const heads = this.extractHeads(p, status.ams_units);
+    status.heads = heads.heads;
+    status.active_head = heads.active;
 
     // Température chambre : info.temp ou device.ctc.info.temp suivant le firmware
     if (p.info && typeof p.info.temp !== "undefined") {

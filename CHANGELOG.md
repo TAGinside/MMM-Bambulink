@@ -2,6 +2,20 @@
 
 All notable changes to MMM-Bambulink are listed here.
 
+## [0.6.0] - 2026-12-21
+
+### Added
+
+- Support for printers with several toolheads (tested on a Bambu Lab H3C with 9 toolheads). The helper reads every toolhead from `device.nozzle.info`: position, temperature, and the filament of its AMS slot.
+- **Toolheads** panel, in place of the AMS panel: one tile per toolhead with its number, the color, type and remaining amount of its filament, and its temperature. The mounted toolhead is highlighted like the active AMS slot and shows its target temperature while it heats. The panel title keeps the AMS humidity and temperature.
+- New option `headsDisplay`: `"auto"` (default, panel shown when the printer reports more than one toolhead), `"on"` or `"off"`.
+- AMS with drying zones (H3C): humidity and temperature are read from each zone (`zone_info`) when the AMS gives no global value.
+
+### Fixed
+
+- On a printer with several toolheads, the nozzle tile and the graph showed `nozzle_temper`, which does not follow the mounted toolhead. They now show the mounted toolhead ("Nozzle 9"). Single-toolhead printers keep `nozzle_temper`.
+- README: missing line break in the feature list.
+
 ## [0.5.0] - 2026-12-06
 
 ### Security

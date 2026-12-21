@@ -241,6 +241,44 @@
 }
 
 /* ==========================
+   TÊTES (imprimantes à plusieurs têtes : H3C…)
+   Les tuiles reprennent le style des emplacements AMS ; la tête montée
+   a le même cadre que l'emplacement AMS actif.
+   ========================== */
+
+.mmm-bambulink .bambu-heads-grid.is-cols-1 {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.mmm-bambulink .bambu-heads-grid.is-cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.mmm-bambulink .bambu-heads-grid.is-cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+/* Température à droite du n° de tête */
+.mmm-bambulink .bambu-head-temp {
+  margin-left: auto;
+  font-size: var(--bambu-label-size, 13px);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.mmm-bambulink .bambu-head-temp .bambu-temp-target {
+  font-size: inherit;
+}
+
+.mmm-bambulink .bambu-head-temp-value {
+  color: var(--bambu-text, var(--color-text));
+}
+
+.mmm-bambulink .bambu-head.is-active .bambu-head-temp-value {
+  color: var(--bambu-text-bright, var(--color-text-bright));
+}
+
+/* ==========================
    GRAPHE
    ========================== */
 

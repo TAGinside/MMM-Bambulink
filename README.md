@@ -38,15 +38,19 @@ You can find them on the printer screen (network / LAN settings and device infor
   - filament color and loaded filament type for each slot,
   - slots named like in Bambu Studio (A1–A4, B1–B4…, HT1).
 - Automatic highlight of the **active AMS slot** during printing, on any AMS, including when the printer switches filament.
+- **Printers with several toolheads** (tested on an H3C with 9 toolheads): a **Toolheads** panel replaces the AMS panel. Each tile shows the toolhead number, the color, type and remaining amount of its filament, and its temperature. The mounted toolhead is highlighted and shows its target temperature while it heats; the nozzle tile and the graph follow it. Single-toolhead printers (H2S, P1, X1, A1…) keep the AMS panel exactly as before (`headsDisplay`).
 - **Several printers**: add one MMM-Bambulink entry per printer in `config.js`. Each printer gets one MQTT connection, shared by every screen that shows the mirror.
 - **English and French**: the texts follow the `language` of your `config.js` (other languages fall back to English).
-- **Credentials stay on the Raspberry Pi**: the module helper reads the IP address, Access Code and serial number from `config.js` on the Pi, never from the browser.- **Neutral design that follows your mirror's theme**: the module uses the MagicMirror² font and text colors (`--font-primary`, `--color-text`, `--color-text-dimmed`, `--color-text-bright`). Every style can be changed in `config/custom.css` with `--bambu-*` CSS variables (see [Styling with custom.css](#styling-with-customcss)).
+- **Credentials stay on the Raspberry Pi**: the module helper reads the IP address, Access Code and serial number from `config.js` on the Pi, never from the browser.
+- **Neutral design that follows your mirror's theme**: the module uses the MagicMirror² font and text colors (`--font-primary`, `--color-text`, `--color-text-dimmed`, `--color-text-bright`). Every style can be changed in `config/custom.css` with `--bambu-*` CSS variables (see [Styling with custom.css](#styling-with-customcss)).
 - Compact layout: with one AMS the module is about 290 px high at the default sizes.
 - Simple installation inside the standard MagicMirror² module structure.
 
 ## Development Status
 
 The module is functional and ready to use in a standard MagicMirror² environment.
+
+Version 0.6.0 adds support for printers with several toolheads (Bambu Lab H3C): a Toolheads panel and the temperature of the mounted toolhead. Nothing changes for single-toolhead printers. See [CHANGELOG.md](CHANGELOG.md).
 
 Version 0.5.0 is a security and maintenance release: credentials are read on the Pi only, texts are translated (English / French), the display is no longer redrawn when nothing visible changes, and MagicMirror² 2.37.0 or later is required. See [CHANGELOG.md](CHANGELOG.md).
 
@@ -58,7 +62,7 @@ You can support my work here -> <a href="https://buymeacoffee.com/taginside"><im
 
 MMM-Bambulink is designed for **MagicMirror²** and **Bambu Lab printers** with **"LAN Only" mode disabled** (default printer setting).
 
-It has been tested on a Bambu Lab **H2S**. Feedback for other models (X1, P1, P2S, A1, H2D…) is welcome.
+It has been tested on a Bambu Lab **H2S** and a Bambu Lab **H3C** (9 toolheads). Feedback for other models (X1, P1, P2S, A1, H2D…) is welcome.
 
 ## Installation
 
@@ -160,6 +164,7 @@ Result with this configuration: on the left an H2S with three AMS (AMS 1, AMS 2 
 | `offlineTimeout` | If no data is received for this long (ms), the printer is shown as offline and the module reconnects. | number | `60000` |
 | `pushallInterval` | How often (ms) a full status is requested from the printer ("pushall"). Values below `60000` are raised to `60000` to avoid slowing the printer down. `0` disables it (a full status is still requested at each connection). | number | `300000` |
 | `temperatureDisplayMode` | `"tiles"` (nozzle / bed / chamber tiles) or `"graph"` (temperature graph). | string | `"tiles"` |
+| `headsDisplay` | Toolheads panel for printers with several toolheads (H3C…), in place of the AMS panel. `"auto"`: shown when the printer reports more than one toolhead. `"on"`: always shown. `"off"`: never shown (AMS panel and `nozzle_temper` as before). | string | `"auto"` |
 | `display.scale` | Global zoom of the module. | number | `1` |
 | `display.width` | Module width in pixels. | number | `320` |
 | `display.graphHeight` | Graph height in pixels. | number | `100` |
