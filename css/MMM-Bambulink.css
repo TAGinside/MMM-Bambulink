@@ -258,6 +258,11 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
+/* « AMS » devant l'humidité et la température, dans le titre « Têtes » */
+.mmm-bambulink .bambu-heads-ams-label {
+  color: var(--bambu-text-bright, var(--color-text-bright));
+}
+
 /* Température à droite du n° de tête */
 .mmm-bambulink .bambu-head-temp {
   margin-left: auto;

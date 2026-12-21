@@ -464,7 +464,8 @@ Module.register("MMM-Bambulink", {
   },
 
   // Bloc « Têtes » : remplace le bloc AMS (chaque tête a sa bobine).
-  // Le titre garde l'humidité et la température du premier AMS.
+  // Le titre garde l'humidité et la température du premier AMS, précédées
+  // de « AMS » pour qu'on sache à quoi elles se rapportent.
   createHeadsPanel: function (status) {
     const panel = document.createElement("div");
     panel.className = "bambu-ams-line bambu-heads-line bambu-panel";
@@ -481,7 +482,11 @@ Module.register("MMM-Bambulink", {
       meta.push(`${unit.temp} °C`);
     }
     if (meta.length > 0) {
-      head.appendChild(this.createText("div", "bambu-ams-meta", meta.join("  ·  ")));
+      const amsMeta = document.createElement("div");
+      amsMeta.className = "bambu-ams-meta";
+      amsMeta.appendChild(this.createText("span", "bambu-heads-ams-label", "AMS"));
+      amsMeta.appendChild(document.createTextNode(`  ${meta.join("  ·  ")}`));
+      head.appendChild(amsMeta);
     }
     panel.appendChild(head);
 
@@ -943,6 +948,12 @@ Module.register("MMM-Bambulink", {
     // =========================
     // Températures : un seul mode à la fois
     // =========================
+    // Plusieurs têtes : bloc « Têtes » à la place des blocs AMS, placé
+    // au-dessus des tuiles Lit / Chambre.
+    if (useHeads) {
+      container.appendChild(this.createHeadsPanel(s));
+    }
+
     if (temperatureDisplayMode === "tiles") {
       const temperatureSection = document.createElement("div");
       temperatureSection.className = "bambu-temperature-section bambu-panel";
@@ -957,11 +968,6 @@ Module.register("MMM-Bambulink", {
       }
 
       container.appendChild(temperatureSection);
-    }
-
-    // Plusieurs têtes : bloc « Têtes » à la place des blocs AMS
-    if (useHeads) {
-      container.appendChild(this.createHeadsPanel(s));
     }
 
     // AMS : un bloc par AMS connecté (AMS 1, AMS 2…, AMS HT)
