@@ -2,6 +2,13 @@
 
 All notable changes to MMM-Bambulink are listed here.
 
+## [0.7.1] - 2026-12-21
+
+### Changed
+
+- Camera: when the print is finished or failed, the last image stays on screen (served by the helper at `/MMM-Bambulink/camera/<token>/last.jpg`) until the next print. `ffmpeg` stays stopped.
+- Compact view, printers with several toolheads (H3C): the toolhead tile shows the color, toolhead number and filament without temperature, and keeps the last toolhead during a toolhead change (it showed "Nozzle" before). Single-toolhead printers keep the nozzle tile with its temperature.
+
 ## [0.7.0] - 2026-12-21
 
 ### Added

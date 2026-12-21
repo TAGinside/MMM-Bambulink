@@ -42,6 +42,8 @@ const COLOR_CSS_OPTIONS = [
 
 // États pendant lesquels la vidéo de la caméra est affichée (même liste que le helper).
 const PRINTING_STATES = ["PREPARE", "RUNNING", "PAUSE", "SLICING"];
+// États de fin : la dernière image de la caméra reste affichée.
+const FINISHED_STATES = ["FINISH", "FAILED"];
 
 // Clés de traduction de l'état de l'imprimante (gcode_state).
 const STATE_KEYS = ["IDLE", "INIT", "PREPARE", "SLICING", "RUNNING", "PAUSE", "FINISH", "FAILED", "OFFLINE", "UNKNOWN"];
@@ -1175,6 +1177,15 @@ Module.register("MMM-Bambulink", {
     return Boolean(status) && PRINTING_STATES.indexOf(String(status.state || "").toUpperCase()) !== -1;
   },
 
+  isFinished: function (status) {
+    return Boolean(status) && FINISHED_STATES.indexOf(String(status.state || "").toUpperCase()) !== -1;
+  },
+
+  // Impression finie (ou en échec) avec une dernière image gardée par le helper.
+  showLastFrame: function (status) {
+    return this.config.camera === true && this.isFinished(status) && Boolean(this.cameraState && this.cameraState.hasLastFrame);
+  },
+
   // Gros pourcentage et barre de progression
   createProgressBlock: function (s) {
     const progressRaw = this.toNumberOrNull(s.progress);
@@ -1216,7 +1227,8 @@ Module.register("MMM-Bambulink", {
   },
 
   // Branche ou coupe le flux MJPEG de l'image. Une nouvelle « génération »
-  // (ffmpeg relancé) force une nouvelle connexion.
+  // (ffmpeg relancé) force une nouvelle connexion. Impression finie : la
+  // dernière image (JPEG fixe).
   syncCameraSource: function () {
     const img = this.cameraImg;
     if (!img) {
@@ -1226,7 +1238,10 @@ Module.register("MMM-Bambulink", {
     // cameraVisibleSent suit suspend() / resume() (this.hidden change plus tard).
     const wanted = this.config.camera === true && this.cameraVisibleSent === true && this.isPrinting(this.printerStatus) &&
       state && state.streaming && !state.reason;
-    const src = wanted ? `${state.url}?g=${state.generation}` : null;
+    let src = wanted ? `${state.url}?g=${state.generation}` : null;
+    if (!src && this.showLastFrame(this.printerStatus)) {
+      src = `${state.url}/last.jpg?g=${state.generation}`;
+    }
     if (src && img.getAttribute("src") !== src) {
       img.setAttribute("src", src);
     } else if (!src && img.hasAttribute("src")) {
@@ -1237,7 +1252,17 @@ Module.register("MMM-Bambulink", {
   // Bloc vidéo (option camera, seulement pendant l'impression), ou un
   // message court si la vidéo locale est impossible. null sinon.
   createCameraBlock: function (s) {
-    if (this.config.camera !== true || !this.isPrinting(s)) {
+    if (this.config.camera !== true) {
+      return null;
+    }
+    if (this.showLastFrame(s)) {
+      const still = document.createElement("div");
+      still.className = "bambu-camera is-last-frame";
+      still.appendChild(this.getCameraImage());
+      this.syncCameraSource();
+      return still;
+    }
+    if (!this.isPrinting(s)) {
       return null;
     }
     const block = document.createElement("div");
@@ -1258,25 +1283,41 @@ Module.register("MMM-Bambulink", {
     return block;
   },
 
-  // Tuile de la tête utilisée (couleur et type du filament), ou Buse sur
-  // une imprimante à une tête.
+  // Tuile de la tête utilisée : « T3 · PLA » à la couleur du filament, sans
+  // température (plusieurs têtes) ; « Buse » avec sa température sur une
+  // imprimante à une tête. Pendant un changement de tête (aucune tête
+  // montée), la dernière tête utilisée reste affichée. null si aucune.
   createActiveHeadCard: function (s) {
-    const reading = this.getNozzleReading(s);
-    const heads = Array.isArray(s.heads) ? s.heads : [];
-    const head = this.useHeadsDisplay(s) ? heads.find(function (h) { return h.active; }) : null;
-    if (!head) {
+    if (!this.useHeadsDisplay(s)) {
+      const reading = this.getNozzleReading(s);
       return this.createTemperatureCard(this.translate("NOZZLE"), "nozzle", reading.temp, reading.target);
+    }
+    const heads = Array.isArray(s.heads) ? s.heads : [];
+    let head = heads.find(function (h) { return h.active; }) || null;
+    if (head) {
+      this.lastActiveHead = head.number;
+    } else if (this.lastActiveHead !== undefined) {
+      head = heads.find((h) => h.number === this.lastActiveHead) || null;
+    }
+    if (!head) {
+      return null;
     }
     const filament = head.filament || null;
     let label = this.translate("HEAD_LABEL", { number: head.number });
     if (filament && filament.type) {
       label += ` · ${filament.type}`;
     }
-    const card = this.createTemperatureCard(label, "nozzle", reading.temp, reading.target);
-    card.classList.add("is-head");
+    const card = document.createElement("div");
+    card.className = "bambu-temp-card is-nozzle is-head";
+    const top = document.createElement("div");
+    top.className = "bambu-temp-label bambu-label";
+    const swatch = document.createElement("span");
+    swatch.className = "bambu-swatch";
+    top.appendChild(swatch);
+    top.appendChild(document.createTextNode(label));
+    card.appendChild(top);
     const color = filament ? this.normalizeTrayColor(filament.color) : null;
-    const swatch = card.querySelector(".bambu-swatch");
-    if (swatch && color) {
+    if (color) {
       swatch.style.backgroundColor = color;
     }
     return card;
@@ -1301,7 +1342,7 @@ Module.register("MMM-Bambulink", {
     if (cameraBlock) {
       summaryCard.appendChild(cameraBlock);
     } else {
-      // Hors impression : l'état à la place de la vidéo.
+      // Hors impression (et sans dernière image) : l'état à la place de la vidéo.
       summaryCard.appendChild(this.createSummaryCell(this.translate("LABEL_STATE"), this.stateLabel(s.state)));
     }
     summaryCard.appendChild(this.createProgressBlock(s));
@@ -1318,7 +1359,10 @@ Module.register("MMM-Bambulink", {
 
     const temperatureSection = document.createElement("div");
     temperatureSection.className = "bambu-temperature-section bambu-panel";
-    temperatureSection.appendChild(this.createActiveHeadCard(s));
+    const headCard = this.createActiveHeadCard(s);
+    if (headCard) {
+      temperatureSection.appendChild(headCard);
+    }
     temperatureSection.appendChild(this.createTemperatureCard(this.translate("BED"), "bed", s.bed_temp, s.bed_target));
     if (this.toNumberOrNull(s.chamber_temp) !== null) {
       temperatureSection.appendChild(this.createTemperatureCard(this.translate("CHAMBER"), "chamber", s.chamber_temp, null));
@@ -1391,12 +1435,14 @@ Module.register("MMM-Bambulink", {
       this.cameraState = {
         url: String(payload.url || ""),
         streaming: payload.streaming === true,
+        hasLastFrame: payload.hasLastFrame === true,
         generation: Number(payload.generation) || 0,
         reason: payload.reason || null
       };
       this.syncCameraSource();
-      // Redessin seulement si un message change (ffmpeg absent).
-      if (!previous || previous.reason !== this.cameraState.reason) {
+      // Redessin seulement si un message change (ffmpeg absent) ou si la
+      // dernière image apparaît / disparaît.
+      if (!previous || previous.reason !== this.cameraState.reason || previous.hasLastFrame !== this.cameraState.hasLastFrame) {
         if (this.hidden) {
           this.pendingRedraw = true;
         } else if (this.loaded) {

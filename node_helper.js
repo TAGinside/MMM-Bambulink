@@ -37,7 +37,7 @@ const CAMERA_NO_FRAME_TIMEOUT = 20000; // ffmpeg relancé s'il ne reçoit aucune
 const CAMERA_MAX_BUFFER = 4 * 1024 * 1024;
 const JPEG_START = Buffer.from([0xff, 0xd8]);
 const JPEG_END = Buffer.from([0xff, 0xd9]);
-// États de l'imprimante pendant lesquels la vidéo est utile.
+// États pendant lesquels la vidéo est utile.
 const PRINTING_STATES = ["PREPARE", "RUNNING", "PAUSE", "SLICING"];
 
 const REASONS = {
@@ -68,6 +68,15 @@ module.exports = NodeHelper.create({
     // (un par imprimante, jamais le numéro de série) ; le serveur du cœur
     // n'accepte que les appareils de ipWhitelist.
     if (this.expressApp) {
+      // Dernière image (fin d'impression), avant la route du flux.
+      this.expressApp.get(`/${this.name}/camera/:token/last.jpg`, (req, res) => {
+        try {
+          this.serveLastFrame(req, res);
+        } catch (e) {
+          this.log("error", "Erreur image caméra: " + (e && e.stack ? e.stack : e));
+          try { res.status(500).end(); } catch (e2) { /* déjà fermé */ }
+        }
+      });
       this.expressApp.get(`/${this.name}/camera/:token`, (req, res) => {
         try {
           this.serveCamera(req, res);
@@ -334,6 +343,7 @@ module.exports = NodeHelper.create({
         retryTimer: null,
         clients: new Set(),
         lastFrame: null,
+        wasPrinting: false,
         generation: 0,
         reason: null,
         lastErrorLogged: null,
@@ -712,6 +722,12 @@ module.exports = NodeHelper.create({
   // l'imprimante imprime et que le flux local est activé.
   updateCamera: function (session) {
     const camera = session.camera;
+    // Nouvelle impression : l'image de la précédente est oubliée.
+    const printing = this.isPrinting(session.lastStatus);
+    if (printing && !camera.wasPrinting) {
+      camera.lastFrame = null;
+    }
+    camera.wasPrinting = printing;
     const wanted = camera.viewers.size > 0 && this.isPrinting(session.lastStatus) &&
       this.liveviewUrl(session) !== null && camera.reason !== REASONS.FFMPEG_MISSING;
     if (wanted && !camera.proc && !camera.retryTimer) {
@@ -778,7 +794,6 @@ module.exports = NodeHelper.create({
     }
     camera.proc = proc;
     camera.stopping = false;
-    camera.lastFrame = null;
     camera.lastFrameAt = Date.now();
     camera.generation += 1;
     camera.reason = null;
@@ -842,6 +857,8 @@ module.exports = NodeHelper.create({
         self.endCameraClients(session);
         if (camera.stopping) {
           camera.stopping = false;
+          // ffmpeg arrêté : la dernière image devient disponible.
+          self.sendCameraState(session);
           return;
         }
         // Arrêt inattendu (imprimante, réseau…) : une ligne par erreur
@@ -905,7 +922,7 @@ module.exports = NodeHelper.create({
         clearTimeout(killer);
       });
     }
-    camera.lastFrame = null;
+    // camera.lastFrame est gardée : dernière image affichée en fin d'impression.
     this.endCameraClients(session);
   },
 
@@ -931,6 +948,8 @@ module.exports = NodeHelper.create({
     const state = {
       url: `${this.name}/camera/${camera.token}`,
       streaming: Boolean(camera.proc),
+      // Une dernière image est disponible (affichée quand l'impression est finie).
+      hasLastFrame: Boolean(camera.lastFrame) && !camera.proc,
       generation: camera.generation,
       reason: camera.reason
     };
@@ -971,15 +990,33 @@ module.exports = NodeHelper.create({
     }
   },
 
-  serveCamera: function (req, res) {
-    const token = String(req.params.token || "");
-    let session = null;
+  sessionOfToken: function (token) {
     const keys = Object.keys(this.sessions);
     for (let i = 0; i < keys.length; i++) {
-      if (this.sessions[keys[i]].camera.token === token) {
-        session = this.sessions[keys[i]];
+      if (this.sessions[keys[i]].camera.token === String(token || "")) {
+        return this.sessions[keys[i]];
       }
     }
+    return null;
+  },
+
+  // Dernière image reçue (JPEG), pour la fin d'impression.
+  serveLastFrame: function (req, res) {
+    const session = this.sessionOfToken(req.params.token);
+    if (!session || !session.camera.lastFrame) {
+      res.status(404).end();
+      return;
+    }
+    res.writeHead(200, {
+      "Content-Type": "image/jpeg",
+      "Content-Length": session.camera.lastFrame.length,
+      "Cache-Control": "no-cache, no-store, must-revalidate"
+    });
+    res.end(session.camera.lastFrame);
+  },
+
+  serveCamera: function (req, res) {
+    const session = this.sessionOfToken(req.params.token);
     if (!session) {
       res.status(404).end();
       return;
