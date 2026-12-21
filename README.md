@@ -7,7 +7,9 @@ MMM-Bambulink connects to your printer over the local network using Bambu Lab's 
 
 > **Important: "LAN Only" mode must stay DISABLED on the printer.** The module only needs the printer IP address, LAN Access Code and serial number; the printer can stay connected to Bambu Cloud.
 
-![example.png](thumbnails/example.png)
+![MMM-Bambulink: H2S and H3C](thumbnails/example.png)
+
+*Left: H2S with one AMS. Right: H3C with 9 toolheads and the AMS dryer. Default MagicMirror² theme, no custom CSS.*
 
 ## Requirements
 
