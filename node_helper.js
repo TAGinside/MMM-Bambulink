@@ -605,13 +605,26 @@ module.exports = NodeHelper.create({
     return target;
   },
 
-  // Fusionne deux tableaux d'objets selon leur champ "id".
-  // Si le nouveau tableau ne contient pas que des objets avec un id
+  // Fusionne deux tableaux d'objets selon leur clé : "addr_id" s'il existe,
+  // sinon "id". Les têtes de la H3C (device.nozzle.info) changent d'id
+  // quand elles sont montées (la tête montée prend l'id 0) : seule leur
+  // position addr_id est stable. Sans cela, l'ancienne entrée restait en
+  // cache et une tête apparaissait deux fois.
+  // Si le nouveau tableau ne contient pas que des objets avec une clé
   // (ou s'il est vide), il remplace simplement l'ancien.
   mergeArrayById: function (current, incoming) {
     const self = this;
+    const keyOf = function (item) {
+      if (!self.isPlainObject(item)) {
+        return null;
+      }
+      if (self.isFilled(item.addr_id)) {
+        return "addr:" + String(item.addr_id);
+      }
+      return self.isFilled(item.id) ? "id:" + String(item.id) : null;
+    };
     const hasId = function (item) {
-      return self.isPlainObject(item) && self.isFilled(item.id);
+      return keyOf(item) !== null;
     };
     if (!Array.isArray(current) || incoming.length === 0 || !incoming.every(hasId)) {
       return incoming;
@@ -620,7 +633,7 @@ module.exports = NodeHelper.create({
     const result = current.slice();
     incoming.forEach(function (item) {
       const index = result.findIndex(function (old) {
-        return hasId(old) && String(old.id) === String(item.id);
+        return keyOf(old) === keyOf(item);
       });
       // Un élément réduit à son id (ex. emplacement AMS vidé) remplace l'ancien
       // au lieu d'en conserver les anciennes valeurs (type, couleur…).

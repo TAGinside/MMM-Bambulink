@@ -2,6 +2,12 @@
 
 All notable changes to MMM-Bambulink are listed here.
 
+## [0.6.1] - 2026-12-21
+
+### Fixed
+
+- Printers with several toolheads (H3C): a toolhead could be shown twice (10 tiles instead of 9) after a toolhead change. The mounted toolhead takes id 0 in `device.nozzle.info`, so the helper kept the old entry of that toolhead. Array items that have an `addr_id` are now merged by their position (`addr_id`) instead of their `id`. Other arrays (AMS, trays…) are merged by `id` as before.
+
 ## [0.6.0] - 2026-12-21
 
 ### Added
