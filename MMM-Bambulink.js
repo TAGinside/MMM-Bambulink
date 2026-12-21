@@ -405,18 +405,15 @@ Module.register("MMM-Bambulink", {
     return heads.length > 1;
   },
 
-  // Buse affichée (tuile et graphe) : la tête montée en mode « Têtes »,
-  // sinon nozzle_temper comme avant. Sur la H3C, nozzle_temper ne suit pas
+  // Température de la buse pour le graphe : en mode « Têtes », une seule
+  // ligne qui suit la tête montée (pas une ligne par tête) ; sinon
+  // nozzle_temper comme avant. Sur la H3C, nozzle_temper ne suit pas
   // toujours la tête montée (vu pendant un changement de filament).
   getNozzleReading: function (status) {
     if (this.useHeadsDisplay(status) && status.active_head) {
-      return {
-        label: this.translate("NOZZLE_N", { number: status.active_head.number }),
-        temp: status.active_head.temp,
-        target: status.active_head.target
-      };
+      return { temp: status.active_head.temp, target: status.active_head.target };
     }
-    return { label: this.translate("NOZZLE"), temp: status.nozzle_temp, target: status.nozzle_target };
+    return { temp: status.nozzle_temp, target: status.nozzle_target };
   },
 
   // Tuile d'une tête : couleur et n° de tête, filament (type · reste),
@@ -942,7 +939,6 @@ Module.register("MMM-Bambulink", {
 
     const hasChamber = this.toNumberOrNull(s.chamber_temp) !== null;
     const useHeads = this.useHeadsDisplay(s);
-    const nozzle = this.getNozzleReading(s);
 
     // =========================
     // Températures : un seul mode à la fois
@@ -951,7 +947,10 @@ Module.register("MMM-Bambulink", {
       const temperatureSection = document.createElement("div");
       temperatureSection.className = "bambu-temperature-section bambu-panel";
 
-      temperatureSection.appendChild(this.createTemperatureCard(nozzle.label, "nozzle", nozzle.temp, nozzle.target));
+      // Mode « Têtes » : pas de tuile Buse, chaque tête affiche sa température.
+      if (!useHeads) {
+        temperatureSection.appendChild(this.createTemperatureCard(this.translate("NOZZLE"), "nozzle", s.nozzle_temp, s.nozzle_target));
+      }
       temperatureSection.appendChild(this.createTemperatureCard(this.translate("BED"), "bed", s.bed_temp, s.bed_target));
       if (hasChamber) {
         temperatureSection.appendChild(this.createTemperatureCard(this.translate("CHAMBER"), "chamber", s.chamber_temp, null));
@@ -1013,7 +1012,7 @@ Module.register("MMM-Bambulink", {
       if (display.graphShowLegend !== false) {
         const legend = document.createElement("div");
         legend.className = "bambu-graph-legend";
-        legend.appendChild(this.createLegendItem(nozzle.label, "nozzle"));
+        legend.appendChild(this.createLegendItem(this.translate("NOZZLE"), "nozzle"));
         legend.appendChild(this.createLegendItem(this.translate("BED"), "bed"));
         if (hasChamber) {
           legend.appendChild(this.createLegendItem(this.translate("CHAMBER"), "chamber"));

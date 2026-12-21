@@ -8,7 +8,6 @@
 	"NOZZLE": "Nozzle",
 	"BED": "Bed",
 	"CHAMBER": "Chamber",
-	"NOZZLE_N": "Nozzle {number}",
 	"HEADS": "Toolheads",
 	"HEAD_LABEL": "T{number}",
 	"EMPTY": "Empty",

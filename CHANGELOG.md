@@ -13,7 +13,7 @@ All notable changes to MMM-Bambulink are listed here.
 
 ### Fixed
 
-- On a printer with several toolheads, the nozzle tile and the graph showed `nozzle_temper`, which does not follow the mounted toolhead. They now show the mounted toolhead ("Nozzle 9"). Single-toolhead printers keep `nozzle_temper`.
+- On a printer with several toolheads, the nozzle tile and the graph showed `nozzle_temper`, which does not always follow the mounted toolhead. With the Toolheads panel, the nozzle tile is hidden (each toolhead tile shows its temperature; bed and chamber tiles stay) and the graph keeps one nozzle line that follows the mounted toolhead, instead of one line per toolhead. Single-toolhead printers keep the nozzle tile and `nozzle_temper`.
 - README: missing line break in the feature list.
 
 ## [0.5.0] - 2026-12-06

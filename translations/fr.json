@@ -8,7 +8,6 @@
 	"NOZZLE": "Buse",
 	"BED": "Lit",
 	"CHAMBER": "Chambre",
-	"NOZZLE_N": "Buse {number}",
 	"HEADS": "Têtes",
 	"HEAD_LABEL": "T{number}",
 	"EMPTY": "Vide",

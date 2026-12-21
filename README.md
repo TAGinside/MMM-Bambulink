@@ -38,7 +38,7 @@ You can find them on the printer screen (network / LAN settings and device infor
   - filament color and loaded filament type for each slot,
   - slots named like in Bambu Studio (A1–A4, B1–B4…, HT1).
 - Automatic highlight of the **active AMS slot** during printing, on any AMS, including when the printer switches filament.
-- **Printers with several toolheads** (tested on an H3C with 9 toolheads): a **Toolheads** panel replaces the AMS panel. Each tile shows the toolhead number, the color, type and remaining amount of its filament, and its temperature. The mounted toolhead is highlighted and shows its target temperature while it heats; the nozzle tile and the graph follow it. Single-toolhead printers (H2S, P1, X1, A1…) keep the AMS panel exactly as before (`headsDisplay`).
+- **Printers with several toolheads** (tested on an H3C with 9 toolheads): a **Toolheads** panel replaces the AMS panel. Each tile shows the toolhead number, the color, type and remaining amount of its filament, and its temperature. The mounted toolhead is highlighted and shows its target temperature while it heats. In this mode the nozzle tile is hidden (bed and chamber tiles stay), and the graph keeps a single nozzle line that follows the mounted toolhead, with the bed and chamber lines. Single-toolhead printers (H2S, P1, X1, A1…) keep the AMS panel exactly as before (`headsDisplay`).
 - **Several printers**: add one MMM-Bambulink entry per printer in `config.js`. Each printer gets one MQTT connection, shared by every screen that shows the mirror.
 - **English and French**: the texts follow the `language` of your `config.js` (other languages fall back to English).
 - **Credentials stay on the Raspberry Pi**: the module helper reads the IP address, Access Code and serial number from `config.js` on the Pi, never from the browser.
@@ -50,7 +50,7 @@ You can find them on the printer screen (network / LAN settings and device infor
 
 The module is functional and ready to use in a standard MagicMirror² environment.
 
-Version 0.6.0 adds support for printers with several toolheads (Bambu Lab H3C): a Toolheads panel and the temperature of the mounted toolhead. Nothing changes for single-toolhead printers. See [CHANGELOG.md](CHANGELOG.md).
+Version 0.6.0 adds support for printers with several toolheads (Bambu Lab H3C): a Toolheads panel with the temperature of every toolhead, and a graph nozzle line that follows the mounted toolhead. Nothing changes for single-toolhead printers. See [CHANGELOG.md](CHANGELOG.md).
 
 Version 0.5.0 is a security and maintenance release: credentials are read on the Pi only, texts are translated (English / French), the display is no longer redrawn when nothing visible changes, and MagicMirror² 2.37.0 or later is required. See [CHANGELOG.md](CHANGELOG.md).
 
@@ -164,7 +164,7 @@ Result with this configuration: on the left an H2S with three AMS (AMS 1, AMS 2 
 | `offlineTimeout` | If no data is received for this long (ms), the printer is shown as offline and the module reconnects. | number | `60000` |
 | `pushallInterval` | How often (ms) a full status is requested from the printer ("pushall"). Values below `60000` are raised to `60000` to avoid slowing the printer down. `0` disables it (a full status is still requested at each connection). | number | `300000` |
 | `temperatureDisplayMode` | `"tiles"` (nozzle / bed / chamber tiles) or `"graph"` (temperature graph). | string | `"tiles"` |
-| `headsDisplay` | Toolheads panel for printers with several toolheads (H3C…), in place of the AMS panel. `"auto"`: shown when the printer reports more than one toolhead. `"on"`: always shown. `"off"`: never shown (AMS panel and `nozzle_temper` as before). | string | `"auto"` |
+| `headsDisplay` | Toolheads panel for printers with several toolheads (H3C…), in place of the AMS panel. `"auto"`: shown when the printer reports more than one toolhead. `"on"`: always shown. `"off"`: never shown (AMS panel, nozzle tile and `nozzle_temper` as before). When the panel is shown, the nozzle tile is hidden and the graph nozzle line follows the mounted toolhead. | string | `"auto"` |
 | `display.scale` | Global zoom of the module. | number | `1` |
 | `display.width` | Module width in pixels. | number | `320` |
 | `display.graphHeight` | Graph height in pixels. | number | `100` |
