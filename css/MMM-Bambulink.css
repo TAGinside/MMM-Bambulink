@@ -263,8 +263,41 @@
   color: var(--bambu-text-bright, var(--color-text-bright));
 }
 
+/* Ligne « Séchoir » sous le titre (zone séchoir de l'AMS, H3C) : petite,
+   collée au titre ; en blanc pendant un séchage. */
+.mmm-bambulink .bambu-heads-dryer-line {
+  margin-top: calc(var(--bambu-gap, 8px) / -2);
+}
+
+.mmm-bambulink .bambu-heads-dryer-line .bambu-ams-title {
+  font-size: var(--bambu-label-size, 13px);
+  color: var(--bambu-text-dimmed, var(--color-text-dimmed));
+}
+
+.mmm-bambulink .bambu-heads-dryer-line.is-drying .bambu-ams-title,
+.mmm-bambulink .bambu-heads-dryer-line.is-drying .bambu-ams-meta {
+  color: var(--bambu-text-bright, var(--color-text-bright));
+}
+
+/* Tuile de tête étroite (~100 px) : le n° de tête n'est jamais coupé,
+   c'est la température qui cède la place. */
+/* Cadre au même endroit que pour l'AMS (margin), 4 px de plus à l'intérieur */
+.mmm-bambulink .bambu-head {
+  padding: 3px 2px;
+}
+
+.mmm-bambulink .bambu-head .bambu-ams-slot-header {
+  gap: 4px;
+}
+
+.mmm-bambulink .bambu-head .bambu-ams-slot-name {
+  flex: 0 0 auto;
+}
+
 /* Température à droite du n° de tête */
 .mmm-bambulink .bambu-head-temp {
+  min-width: 0;
+  overflow: hidden;
   margin-left: auto;
   font-size: var(--bambu-label-size, 13px);
   white-space: nowrap;

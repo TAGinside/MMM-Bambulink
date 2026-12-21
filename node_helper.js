@@ -706,6 +706,7 @@ module.exports = NodeHelper.create({
         label: self.amsLabel(amsId),
         humidity: self.isFilled(ams.humidity_raw) ? ams.humidity_raw : self.joinZoneValues(ams.zone_info, "humidity_raw"),
         temp: self.isFilled(ams.temp) ? ams.temp : self.joinZoneValues(ams.zone_info, "temp"),
+        zones: self.extractZones(ams.zone_info),
         slots: slots
       };
     });
@@ -735,6 +736,34 @@ module.exports = NodeHelper.create({
       return String(zone[key]);
     });
     return values.length > 0 ? values.join(" / ") : undefined;
+  },
+
+  // Zones d'un AMS à zones (H3C) : zone normale et zone séchoir.
+  // - zone_dry_info "1" = zone séchoir ; zone_slots = n° d'emplacements (0…).
+  // - Séchage en cours : dry_setting.dry_temperature > 0 (sinon -1) ;
+  //   dry_time = minutes restantes, dry_filament = filament choisi.
+  extractZones: function (zones) {
+    const self = this;
+    if (!Array.isArray(zones)) {
+      return [];
+    }
+    return zones.filter(function (z) { return self.isPlainObject(z); }).map(function (z, index) {
+      const setting = self.isPlainObject(z.dry_setting) ? z.dry_setting : {};
+      const dryTemp = Number(setting.dry_temperature);
+      const remaining = Number(z.dry_time);
+      return {
+        id: (self.isFilled(z.zone_id) && isFinite(Number(z.zone_id))) ? Number(z.zone_id) : index,
+        dryer: String(z.zone_dry_info) === "1",
+        slots: Array.isArray(z.zone_slots) ? z.zone_slots.map(Number).filter(isFinite) : [],
+        humidity: self.isFilled(z.humidity_raw) ? String(z.humidity_raw) : undefined,
+        temp: self.isFilled(z.temp) ? String(z.temp) : undefined,
+        drying: (isFinite(dryTemp) && dryTemp > 0) ? {
+          temperature: dryTemp,
+          filament: self.isFilled(setting.dry_filament) ? String(setting.dry_filament) : null,
+          remaining: (isFinite(remaining) && remaining >= 0) ? remaining : null
+        } : null
+      };
+    });
   },
 
   // ---------------------------------------------------------------------------
@@ -769,6 +798,7 @@ module.exports = NodeHelper.create({
   // - Extrudeur courant : bits 4 à 7 de device.extruder.state.
   // - Filament : "snow" = n° AMS × 256 + n° d'emplacement ; si l'emplacement
   //   est introuvable, on garde la couleur écrite sur la tête (color_m).
+  // - dryer_zone : zone séchoir de l'AMS qui contient l'emplacement de la tête.
   extractHeads: function (p, amsUnits) {
     const self = this;
     const device = (p && this.isPlainObject(p.device)) ? p.device : {};
@@ -782,21 +812,40 @@ module.exports = NodeHelper.create({
     const state = Number(extruder.state);
     const currentId = isFinite(state) ? (Math.floor(state / 16) & 0xF) : 0;
 
-    const findSlot = function (snow) {
+    // Emplacement AMS d'une tête : par "snow" ; sinon (tête sans bobine), un
+    // seul AMS avec autant d'emplacements que de têtes (H3C) => emplacement
+    // n° de la tête.
+    const findTray = function (snow, position) {
       const n = Number(snow);
-      if (!self.isFilled(snow) || !isFinite(n) || n < 0 || n > 0xFFFF) {
+      if (self.isFilled(snow) && isFinite(n) && n >= 0 && n <= 0xFFFF) {
+        const amsId = Math.floor(n / 256);
+        const trayId = n % 256;
+        const unit = amsUnits.find(function (u) { return u.id === amsId; });
+        const slot = unit ? unit.slots.find(function (s) { return s.id === trayId; }) : null;
+        if (slot) {
+          return { unit: unit, slot: slot, trayId: trayId };
+        }
+      }
+      if (amsUnits.length === 1 && amsUnits[0].slots.length === info.length) {
+        return { unit: amsUnits[0], slot: null, trayId: position };
+      }
+      return null;
+    };
+
+    // Zone séchoir (id) qui contient l'emplacement de la tête, sinon null.
+    const dryerZone = function (tray) {
+      if (!tray || !Array.isArray(tray.unit.zones)) {
         return null;
       }
-      const amsId = Math.floor(n / 256);
-      const trayId = n % 256;
-      const unit = amsUnits.find(function (u) { return u.id === amsId; });
-      return unit ? (unit.slots.find(function (s) { return s.id === trayId; }) || null) : null;
+      const zone = tray.unit.zones.find(function (z) { return z.dryer && z.slots.indexOf(tray.trayId) !== -1; });
+      return zone ? zone.id : null;
     };
 
     const heads = info.map(function (head, index) {
       const position = (self.isFilled(head.addr_id) && isFinite(Number(head.addr_id))) ? Number(head.addr_id) : index;
       const temps = self.decodeHeadTemp(head.temp);
-      const slot = findSlot(head.snow);
+      const tray = findTray(head.snow, position);
+      const slot = tray ? tray.slot : null;
       let filament = null;
       if (slot && slot.tray_type) {
         filament = { type: slot.tray_type, color: slot.tray_color, remain: slot.remain };
@@ -809,7 +858,9 @@ module.exports = NodeHelper.create({
         mounted: Number(head.id) === currentId,
         temp: temps.temp,
         target: temps.target,
-        filament: filament
+        filament: filament,
+        // id de la zone séchoir de l'AMS (H3C), null hors séchoir
+        dryer_zone: dryerZone(tray)
       };
     }).sort(function (a, b) { return a.number - b.number; });
 

@@ -438,16 +438,24 @@ Module.register("MMM-Bambulink", {
       colorBox.style.backgroundColor = color;
     }
     header.appendChild(colorBox);
-    header.appendChild(this.createText("div", "bambu-ams-slot-name bambu-label", this.translate("HEAD_LABEL", { number: head.number })));
+    const name = this.createText("div", "bambu-ams-slot-name bambu-label", this.translate("HEAD_LABEL", { number: head.number }));
+    // Tête dont la bobine est dans le séchoir de l'AMS : petit repère « · S ».
+    if (head.dryer_zone !== null && head.dryer_zone !== undefined) {
+      name.appendChild(this.createText("span", "bambu-head-dryer-mark", `·${this.translate("DRYER_MARK")}`));
+    }
+    header.appendChild(name);
 
     // Température sur la ligne du n° de tête : la tuile garde la hauteur
     // d'un emplacement AMS (2 lignes).
     const temp = document.createElement("div");
     temp.className = "bambu-head-temp";
     temp.appendChild(this.createText("span", "bambu-head-temp-value", this.formatTemp(head.temp)));
+    // Consigne seulement pendant la chauffe (écart d'au moins 3°), en format
+    // court « 150°/220° » : la tuile ne fait qu'environ 100 px de large.
     const target = this.toNumberOrNull(head.target);
-    if (head.active && target !== null && target > 0) {
-      temp.appendChild(this.createText("span", "bambu-temp-target", ` / ${this.formatTemp(target)}`));
+    const current = this.toNumberOrNull(head.temp);
+    if (head.active && target !== null && target > 0 && (current === null || Math.abs(target - current) >= 3)) {
+      temp.appendChild(this.createText("span", "bambu-temp-target", `/${this.formatTemp(target)}`));
     }
     header.appendChild(temp);
     tile.appendChild(header);
@@ -463,32 +471,98 @@ Module.register("MMM-Bambulink", {
     return tile;
   },
 
+  // Valeur présente (ni undefined, ni null, ni "")
+  hasValue: function (value) {
+    return value !== undefined && value !== null && value !== "";
+  },
+
+  // "40 % · 30.9 °C" à partir d'une humidité et d'une température (texte).
+  formatAmsClimate: function (humidity, temp) {
+    const parts = [];
+    if (this.hasValue(humidity)) {
+      parts.push(`${humidity} %`);
+    }
+    if (this.hasValue(temp)) {
+      parts.push(`${temp} °C`);
+    }
+    return parts.join("  ·  ");
+  },
+
+  // Ligne de titre : libellé à gauche, valeurs à droite précédées d'un mot
+  // en blanc (« AMS »). Renvoie null s'il n'y a aucune valeur.
+  createAmsHeadLine: function (className, title, label, values) {
+    if (!values) {
+      return null;
+    }
+    const line = document.createElement("div");
+    line.className = `bambu-ams-head ${className}`;
+    line.appendChild(this.createText("div", "bambu-ams-title", title));
+    const meta = document.createElement("div");
+    meta.className = "bambu-ams-meta";
+    if (label) {
+      meta.appendChild(this.createText("span", "bambu-heads-ams-label", label));
+      meta.appendChild(document.createTextNode("  "));
+    }
+    meta.appendChild(document.createTextNode(values));
+    line.appendChild(meta);
+    return line;
+  },
+
   // Bloc « Têtes » : remplace le bloc AMS (chaque tête a sa bobine).
-  // Le titre garde l'humidité et la température du premier AMS, précédées
-  // de « AMS » pour qu'on sache à quoi elles se rapportent.
+  // Ligne 1 : « Têtes … AMS 37 % · 31.2 °C » (zone normale de l'AMS, ou
+  // tout l'AMS s'il n'a pas de zones).
+  // Ligne 2, une par zone séchoir (H3C) : « Séchoir (T6, T8) … 40 % · 30.9 °C »,
+  // ou pendant un séchage « Séchage (T6, T8) … 55 °C · 11 h 59 min ».
   createHeadsPanel: function (status) {
     const panel = document.createElement("div");
     panel.className = "bambu-ams-line bambu-heads-line bambu-panel";
 
-    const head = document.createElement("div");
-    head.className = "bambu-ams-head";
-    head.appendChild(this.createText("div", "bambu-ams-title", this.translate("HEADS")));
     const unit = (Array.isArray(status.ams_units) && status.ams_units.length > 0) ? status.ams_units[0] : null;
-    const meta = [];
-    if (unit && unit.humidity !== undefined && unit.humidity !== null && unit.humidity !== "") {
-      meta.push(`${unit.humidity} %`);
+    const zones = (unit && Array.isArray(unit.zones)) ? unit.zones : [];
+    const normalZones = zones.filter(function (z) { return !z.dryer; });
+    const dryerZones = zones.filter(function (z) { return z.dryer; });
+
+    let climate = "";
+    if (normalZones.length > 0 && dryerZones.length > 0) {
+      const humidity = normalZones.map((z) => z.humidity).filter((v) => this.hasValue(v)).join(" / ");
+      const temp = normalZones.map((z) => z.temp).filter((v) => this.hasValue(v)).join(" / ");
+      climate = this.formatAmsClimate(humidity, temp);
+    } else if (unit) {
+      climate = this.formatAmsClimate(unit.humidity, unit.temp);
     }
-    if (unit && unit.temp !== undefined && unit.temp !== null && unit.temp !== "") {
-      meta.push(`${unit.temp} °C`);
+
+    const titleLine = this.createAmsHeadLine("bambu-heads-title-line", this.translate("HEADS"), "AMS", climate);
+    if (titleLine) {
+      panel.appendChild(titleLine);
+    } else {
+      // Pas de mesure de l'AMS : le titre seul.
+      const line = document.createElement("div");
+      line.className = "bambu-ams-head bambu-heads-title-line";
+      line.appendChild(this.createText("div", "bambu-ams-title", this.translate("HEADS")));
+      panel.appendChild(line);
     }
-    if (meta.length > 0) {
-      const amsMeta = document.createElement("div");
-      amsMeta.className = "bambu-ams-meta";
-      amsMeta.appendChild(this.createText("span", "bambu-heads-ams-label", "AMS"));
-      amsMeta.appendChild(document.createTextNode(`  ${meta.join("  ·  ")}`));
-      head.appendChild(amsMeta);
+
+    // Zones séchoir : seulement si l'AMS a aussi une zone normale (sinon les
+    // valeurs sont déjà sur la ligne de titre).
+    if (normalZones.length > 0) {
+      dryerZones.forEach((zone) => {
+        const numbers = status.heads.filter((h) => h.dryer_zone === zone.id).map((h) => this.translate("HEAD_LABEL", { number: h.number }));
+        const which = numbers.length > 0 ? ` (${numbers.join(", ")})` : "";
+        let line;
+        if (zone.drying) {
+          const values = [`${Math.round(zone.drying.temperature)} °C`];
+          if (zone.drying.remaining !== null && zone.drying.remaining !== undefined) {
+            values.push(this.formatRemainingMinutes(zone.drying.remaining));
+          }
+          line = this.createAmsHeadLine("bambu-heads-dryer-line is-drying", this.translate("DRYING") + which, null, values.join("  ·  "));
+        } else {
+          line = this.createAmsHeadLine("bambu-heads-dryer-line", this.translate("DRYER") + which, null, this.formatAmsClimate(zone.humidity, zone.temp));
+        }
+        if (line) {
+          panel.appendChild(line);
+        }
+      });
     }
-    panel.appendChild(head);
 
     // 2, 3 ou 4 colonnes : 9 têtes => 3 × 3.
     const count = status.heads.length;
