@@ -5,7 +5,7 @@
 	"LABEL_LAYER": "Layer",
 	"LABEL_SPEED": "Speed",
 	"LABEL_WIFI": "WiFi",
-	"NOZZLE": "Nozzle",
+	"NOZZLE": "Toolhead",
 	"BED": "Bed",
 	"CHAMBER": "Chamber",
 	"HEADS": "Toolheads",

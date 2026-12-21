@@ -133,7 +133,9 @@ Module.register("MMM-Bambulink", {
   getTranslations: function () {
     return {
       en: "translations/en.json",
-      fr: "translations/fr.json"
+      fr: "translations/fr.json",
+      de: "translations/de.json",
+      pt: "translations/pt.json"
     };
   },
 
@@ -1283,10 +1285,11 @@ Module.register("MMM-Bambulink", {
     return block;
   },
 
-  // Tuile de la tête utilisée : « T3 · PLA » à la couleur du filament, sans
-  // température (plusieurs têtes) ; « Buse » avec sa température sur une
-  // imprimante à une tête. Pendant un changement de tête (aucune tête
-  // montée), la dernière tête utilisée reste affichée. null si aucune.
+  // Tuile de la tête utilisée : « T3 · PLA » à la couleur du filament et sa
+  // température actuelle / consigne (plusieurs têtes) ; « Tête » avec sa
+  // température sur une imprimante à une tête. Pendant un changement de tête
+  // (aucune tête montée), la dernière tête utilisée reste affichée : on la
+  // voit refroidir après l'impression. null si aucune.
   createActiveHeadCard: function (s) {
     if (!this.useHeadsDisplay(s)) {
       const reading = this.getNozzleReading(s);
@@ -1307,17 +1310,11 @@ Module.register("MMM-Bambulink", {
     if (filament && filament.type) {
       label += ` · ${filament.type}`;
     }
-    const card = document.createElement("div");
-    card.className = "bambu-temp-card is-nozzle is-head";
-    const top = document.createElement("div");
-    top.className = "bambu-temp-label bambu-label";
-    const swatch = document.createElement("span");
-    swatch.className = "bambu-swatch";
-    top.appendChild(swatch);
-    top.appendChild(document.createTextNode(label));
-    card.appendChild(top);
+    const card = this.createTemperatureCard(label, "nozzle", head.temp, head.target);
+    card.classList.add("is-head");
     const color = filament ? this.normalizeTrayColor(filament.color) : null;
-    if (color) {
+    const swatch = card.querySelector(".bambu-swatch");
+    if (swatch && color) {
       swatch.style.backgroundColor = color;
     }
     return card;
