@@ -2,6 +2,13 @@
 
 All notable changes to MMM-Bambulink are listed here.
 
+## [0.7.2] - 2026-12-27
+
+### Security
+
+- Security update of the dependencies (`package-lock.json`): `mqtt` 5.17.0 → 5.18.1 and `ws` 8.23.1 → 8.23.4. They fix the published advisories [GHSA-2xf5-7hjp-m672](https://github.com/mqttjs/MQTT.js/security/advisories/GHSA-2xf5-7hjp-m672), [GHSA-8x5f-r7g6-h43w](https://github.com/mqttjs/MQTT.js/security/advisories/GHSA-8x5f-r7g6-h43w), [GHSA-pvrg-p9m2-7qv5](https://github.com/mqttjs/MQTT.js/security/advisories/GHSA-pvrg-p9m2-7qv5) (high), [GHSA-6449-rfpg-vr59](https://github.com/mqttjs/MQTT.js/security/advisories/GHSA-6449-rfpg-vr59) (medium) and [GHSA-vqph-33jr-fw49](https://github.com/mqttjs/MQTT.js/security/advisories/GHSA-vqph-33jr-fw49) (low) in `mqtt`, and four high severity denial-of-service advisories in `ws`.
+- The exposure of this module was limited: it only connects to your own printer, with MQTT 3.1.1, without a proxy or WebSocket. The update is still recommended. The code of the module does not change.
+
 ## [0.7.1] - 2026-12-21
 
 ### Changed
